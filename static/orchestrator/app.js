@@ -1435,8 +1435,8 @@ function connectTerm(t) {
        + (t.cli ? `&cli=${encodeURIComponent(t.cli)}` : "");
   t.ws = new WebSocket(`${proto}://${location.host}${path}`);
   t.ws.binaryType = "arraybuffer";
-  t.ws.onopen = () => { t.waiting = false; t.sent = ""; fitTerm(t, true); t.readyBy = performance.now() + 5000; termSettle(t, 5000); };
-  t.ws.onmessage = (e) => { t.term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data)); termSettle(t, 150); };
+  t.ws.onopen = () => { t.waiting = false; t.sent = ""; fitTerm(t, true); t.openAt = performance.now(); t.firstAt = null; termSettle(t, 5000); };
+  t.ws.onmessage = (e) => { t.term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data)); t.firstAt ??= performance.now(); termSettle(t, 150); };
   t.ws.onclose = (e) => {
     termReady(t);
     if (e.code === 4001) { scheduleRefresh(); return; }   // nvim tự thoát (:q, ZZ): card đã đóng ở server
@@ -1450,13 +1450,16 @@ function connectTerm(t) {
   };
 }
 
-// Loading screen: a terminal is ready once its output is drawn and has gone quiet, its socket closed, or 5 s
-// after it opened (a CLI that prints nothing). write("") calls back after everything received so far is drawn.
+// Loading screen: a terminal is ready once its output is drawn and has gone quiet, its socket closed, 600 ms
+// after its first output (a working CLI redraws a spinner forever, never quiet), or 5 s after it opened (a CLI
+// that prints nothing). write("") calls back after everything received so far is drawn.
+// Pure: ms until ready. A 3000-line first screen is fully drawn even at 150 ms (measured, 15 agents); 600 is margin.
+const settleIn = (ms, now, openAt, firstAt) => Math.min(ms, openAt + 5000 - now, firstAt == null ? ms : firstAt + 600 - now);
 function termSettle(t, ms) {
   if (t.ready || !wsLoad) return;
   clearTimeout(t.readyT);
   t.readyT = setTimeout(() => { if (cvTerms[t.key] === t) t.term.write("", () => termReady(t)); },
-                        Math.min(ms, t.readyBy - performance.now()));
+                        settleIn(ms, performance.now(), t.openAt, t.firstAt));
 }
 function termReady(t) {
   if (t.ready) return;
