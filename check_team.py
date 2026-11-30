@@ -165,6 +165,21 @@ for eng in so.ENGINES.values():
 PROPOSAL_TEXT = "---\nname: <ROLE_NAME>\ndescription: x\n---\n# better feature playbook\n"
 
 
+PUBLISHED, _publish = [], so.publish
+
+
+def spy_publish(event):
+    PUBLISHED.append(dict(event))
+    _publish(event)
+
+
+so.publish = spy_publish
+
+
+def finals(st_id):
+    return [e for e in PUBLISHED if e.get("subtask") == st_id and e.get("final")]
+
+
 async def drain(rounds=200):
     for _ in range(rounds):
         sigs = so.eligible_signals()
@@ -539,6 +554,14 @@ async def main():
     check("team sessions stay off the canvas and out of list_agents",
           "sub-" not in await signal_mcp.list_agents(from_role="lead"))
 
+    f = finals(st_id)
+    check("a FAIL-then-retry publishes one final event, the pass, with what a notification needs",
+          len(f) == 1 and f[0]["status"] == "passed" and f[0]["kind"] == "subagent" and f[0]["title"] == "add feature"
+          and f[0]["director"] == "lead" and f[0]["workspace_id"] == WS, str(f))
+    mid = [e for e in PUBLISHED if e.get("subtask") == st_id and e.get("status") == "fixing"]
+    check("the intermediate FAIL is published without the final marker",
+          mid and not any(e.get("final") for e in mid), str(mid))
+
     # ── PASS rules ───────────────────────────────────────────────────────────
     r = team.submit_verdict(verifiers[-1]["name"], st_id, "PASS", "late")
     check("a verdict outside verification is refused", r.startswith("⛔"), r)
@@ -578,6 +601,10 @@ async def main():
           st["status"] == "failed" and st["attempts"] == team.MAX_ATTEMPTS, f"{st['status']} {st['attempts']}")
     check("the director was told it failed, with the findings",
           any(f"[SUB-AGENT FAILED] {st3}" in p and "wrong VALUE" in p for p in to_lead()))
+
+    f = finals(st3)
+    check("a sub-agent that fails for good publishes one final 'failed' event",
+          len(f) == 1 and f[0]["status"] == "failed" and f[0]["title"] == "doomed", str(f))
 
     r = team.spawn_subagent("dir-1", "feature", "x", "y", title="silent")
     st4 = r["id"]
@@ -657,6 +684,10 @@ async def main():
     check("the sender got [HANDOFF VERIFIED]",
           any(n == "peer" and "[HANDOFF VERIFIED]" in p for n, p in SEEN), str([n for n, _ in SEEN]))
 
+    f = finals(hst["id"])
+    check("a verified handoff publishes one final event named after the sender",
+          len(f) == 1 and f[0]["kind"] == "handoff" and f[0]["director"] == "peer", str(f))
+
     # ── Cancel & discard ─────────────────────────────────────────────────────
     r = team.spawn_subagent("dir-1", "refactor", "x", "y", title="cancel me")
     st6 = r["id"]
@@ -670,6 +701,7 @@ async def main():
           f"{st['status']} {status}")
     check("the director hears about a cancel from the dashboard",
           any(f"[SUB-AGENT CANCELLED] {st6}" in p for p in to_lead()))
+    check("a cancelled sub-agent publishes no final event", not finals(st6), str(finals(st6)))
     wt = st["worktree"]
     team.discard(st6)
     check("discard removes the worktree and its branch",
