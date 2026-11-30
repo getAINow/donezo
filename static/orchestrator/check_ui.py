@@ -668,6 +668,15 @@ if "side-collapsed" in JS[JS.find("function focusNode("):JS.find("window.focusNo
 check("the right column collapses to a status-dot rail and remembers it", gaps,
       "one toggle per width, state in localStorage, rail keeps a dot per agent")
 
+gaps = set()
+wl = fn("renderWinList")
+if "s?.subtasks?.active" not in wl or 'class="win-run"' not in wl or "${running} running</span>" not in wl:
+    gaps.add("renderWinList must render the .win-run badge from s.subtasks.active")
+if not re.search(r'aria-label="[^\n]*\$\{running \? `, \$\{running\} running`', wl):
+    gaps.add("the row's aria-label must include the running text")
+check("the window list badges agents with running sub-agents", gaps,
+      "badge from subtasks.active, also in the row's accessible name")
+
 # Needs you shows the server's calendar day by default; older rows sit behind a toggle that survives re-render.
 gaps = set()
 import subprocess

@@ -1150,11 +1150,13 @@ function renderWinList() {
   const needs = needsYou(cvLast.signals);
   box.innerHTML = list.map((w) => {
     const s = w.s;
+    const running = s?.subtasks?.active || 0;
     const extra = !s ? "" : (needs.has(s.id) ? `<span class="needs-badge" title="A message waits for your approval">needs you</span>` : "")
+      + (running ? `<span class="win-run" title="${running} sub-agent${running > 1 ? "s" : ""} running">${running} running</span>` : "")
       + (s.term_queue ? `<span class="win-q" title="Signals waiting for the open terminal">${s.term_queue} message${s.term_queue > 1 ? "s" : ""} waiting</span>` : "");
     return `<button class="win-row${w.ed ? " ed" : ""}" data-nid="${esc(w.nid)}"
       onclick="focusNode('${esc(w.nid)}')" title="${esc(w.name)} · ${esc(w.kind)}${w.sub ? " · " + esc(w.sub) : ""}"
-      ${s ? `aria-label="${esc(w.name)}${needs.has(s.id) ? ", needs you" : ""}"` : ""}>
+      ${s ? `aria-label="${esc(w.name)}${needs.has(s.id) ? ", needs you" : ""}${running ? `, ${running} running` : ""}"` : ""}>
       ${s ? `<span class="status-dot dot-${esc(s.status)}"></span>` : w.icon}
       <span class="win-name">${esc(w.name)}</span>${extra}</button>`;
   }).join("");
