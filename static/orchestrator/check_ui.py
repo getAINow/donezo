@@ -165,6 +165,22 @@ try:
         gaps.add(f"loadStep: percent never back, 100 only when all ready, 0 slots done, cap 10 s + 0.5 s each (got {out!r})")
 except FileNotFoundError:
     pass   # no node: the structural checks below still run
+# Readiness timing, simulated: no output → 5 s; a burst then quiet → 150 ms after it; a spinner that never
+# goes quiet → 600 ms after its first output, not the 5 s fallback.
+if "const settleIn = " not in JS:
+    gaps.add("settleIn (pure readiness timing) is gone")
+else:
+    js = JS[JS.index("const settleIn = "):JS.index("function termSettle(")] + """
+const sim = (msgs) => { let first = null, due = settleIn(5000, 0, 0, null);
+  for (const m of msgs) { if (m >= due) break; first ??= m; due = m + settleIn(150, m, 0, first); } return Math.round(due); };
+console.log(JSON.stringify([sim([]), sim([10, 20, 30]), sim(Array.from({length: 100}, (_, i) => 10 + 100 * i)), sim([4990])]));"""
+    try:
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20, env={**os.environ}).stdout.strip()
+        if out != "[5000,180,610,5000]":
+            gaps.add(f"settleIn: ready 5 s after open with no output, 150 ms after output goes quiet, 600 ms after "
+                     f"the first output even if it never goes quiet (got {out!r})")
+    except FileNotFoundError:
+        pass
 _head = HTML[:HTML.index("</script>")]
 if 'if (q.has("pane") && !q.has("empty")) document.documentElement.classList.add("ws-loading")' not in _head:
     gaps.add("the <head> script must cover a new pane (unless the shell says it is empty) before its first paint")
@@ -176,8 +192,10 @@ if not all(a in _bar for a in ('role="progressbar"', 'aria-valuemin="0"', 'aria-
 if not re.search(r"prefers-reduced-motion: reduce\) \{ \.wl-bar > span \{ transition: none; \}", HTML):
     gaps.add("the bar must not animate with prefers-reduced-motion")
 _ct = JS[JS.index("function connectTerm("):JS.index("function termSettle(")]
-if "termReady(t)" not in _ct or "termSettle(t, 5000)" not in _ct or "termSettle(t, 150)" not in _ct:
-    gaps.add("connectTerm must mark a terminal ready on close, after its output goes quiet, or 5 s after it opened")
+if "termReady(t)" not in _ct or "termSettle(t, 5000)" not in _ct or "termSettle(t, 150)" not in _ct \
+        or "t.firstAt ??= performance.now()" not in _ct or "settleIn(ms, performance.now(), t.openAt, t.firstAt)" not in JS:
+    gaps.add("connectTerm must mark a terminal ready on close, after its output goes quiet, 600 ms after its first "
+             "output, or 5 s after it opened")
 check("a new pane shows a loading screen until its terminals are ready, once", gaps,
       "a half-loaded workspace, a bar that goes back, or a screen that never lifts")
 
