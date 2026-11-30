@@ -1757,6 +1757,18 @@ function editorCardHtml(st) {
   </div>`;
 }
 
+// Shown terminal now, hidden ones one per idle period (they must still all open: queued signals go through them).
+// xterm measures glyphs via offsetWidth, a layout of the whole page, so N terminals opened in one frame cost ~N².
+let termIdle = 0;
+function startTerms() {
+  const todo = Object.values(cvTerms).filter((t) => !t.started && t.host.isConnected);
+  for (const t of todo) if (t.host.closest(".node.shown")) startTerm(t);
+  const next = todo.find((t) => !t.started);
+  if (!next || termIdle) return;
+  const run = () => { termIdle = 0; if (cvTerms[next.key] === next && !next.started) startTerm(next); startTerms(); };
+  termIdle = window.requestIdleCallback ? requestIdleCallback(run, { timeout: 300 }) : setTimeout(run, 50);
+}
+
 function attachTerms() {
   const seen = new Set();
   for (const slot of $("world").querySelectorAll(".term-slot")) {
@@ -1774,10 +1786,10 @@ function attachTerms() {
     t.cli = slot.dataset.cli || "";   // đọc TRƯỚC startTerm (rAF chạy sau vòng render này)
     t.wsPath = slot.dataset.ws || "";
     slot.appendChild(t.host);
-    if (!t.started) requestAnimationFrame(() => { if (!t.started) startTerm(t); });
   }
   // Rule: a terminal dies only when its slot left the DOM. Hidden windows keep their slot.
   for (const key of Object.keys(cvTerms)) if (!seen.has(key)) destroyTerm(key);
+  if (Object.values(cvTerms).some((t) => !t.started)) requestAnimationFrame(startTerms);
 }
 
 // Modal "Send a message" (tab Activity): chọn role, bật requires_approval / dry_run.
@@ -1957,6 +1969,7 @@ function markSelection() {
     r.classList.toggle("on", !!on);
     if (kind === "s" && on) r.setAttribute("aria-current", "true"); else r.removeAttribute("aria-current");
   }
+  startTerms();   // a card shown before its turn in the queue opens its terminal now
   fitAll();
 }
 
