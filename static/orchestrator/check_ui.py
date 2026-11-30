@@ -131,6 +131,23 @@ if "new ResizeObserver(" not in JS or "function scheduleFit(t)" not in JS:
 check("hiding a window never kills or resizes its terminal", gaps,
       "a terminal dies only when its slot leaves the DOM; every session keeps its slot")
 
+# 7b · Opening a workspace with many agents must be fast: xterm measures glyphs via offsetWidth, a layout of
+# the whole page, so 15 terminals opened in one frame froze it ~5 s (cost ~N²). Hidden cards skip layout; only
+# the shown terminal starts at once, the rest one per idle period (they still all open: queued signals use them).
+gaps = set()
+if not re.search(r"\.node:not\(\.shown\)\s*\{[^}]*content-visibility:\s*hidden", style):
+    gaps.add("hidden cards need .node:not(.shown) { content-visibility: hidden } so they skip layout")
+if "startTerm(" in _at or "requestAnimationFrame(startTerms)" not in _at:
+    gaps.add("attachTerms must hand starting to startTerms, never start terminals itself")
+_st = JS[JS.index("function startTerms()"):JS.index("function attachTerms()")]
+if _st.count("startTerm(") != 2 or not re.search(r'if \(t\.host\.closest\("\.node\.shown"\)\) startTerm\(t\)', _st) \
+        or "requestIdleCallback(run" not in _st:
+    gaps.add("startTerms starts only the shown terminal at once, the rest one per requestIdleCallback")
+if "startTerms();" not in JS[JS.index("function markSelection()"):JS.index("function pairBudget(")]:
+    gaps.add("markSelection must start the terminal of a card shown before its turn")
+check("opening a workspace starts the shown terminal first, hidden ones staggered, hidden cards skip layout",
+      gaps, "without it 15 agents freeze the page ~5 s (xterm glyph measuring lays out every card)")
+
 # 8 · Canvas tự do (pan, zoom, kéo, giãn, minimap, mũi tên, thanh chip) đã bỏ hẳn: bố cục cố định.
 gaps = set(re.findall(r"\b(?:cvZoom|cvFit|applyView|snapPairs|layoutZones|applySize|refitNode|saveNodeGeom"
                       r"|redrawMinimap|mmInit|redrawEdges|renderWinBar)\b|win-chips|cv-toolbar|id=\"minimap\"",

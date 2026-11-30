@@ -898,6 +898,8 @@
   .world { position: relative; flex: 1; min-height: 0; margin: 8px 12px 12px; }
   .node { position: absolute; inset: 0; display: flex; min-width: 0; visibility: hidden; }
   .node.shown { visibility: visible; }
+  /* Hidden cards skip layout/paint: each xterm glyph measure lays out every card, ~N² with N agents. */
+  .node:not(.shown) { content-visibility: hidden; }
   .node > .agent-card { flex: 1 1 0; min-width: 0; width: auto; display: flex; flex-direction: column; }
   .node .term-slot { height: auto; }
   .comps { order: 2; flex: 1 1 0; min-width: 0; display: grid; }
