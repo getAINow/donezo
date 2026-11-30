@@ -1002,6 +1002,11 @@ def _finish(st):
     so = _so()
     if st["kind"] not in QUIET_KINDS:
         _notify(st, _outcome_msg(st, st["status"] == "passed"))
+        # "final" marks the one outcome the director is told; the dashboard notifies on it only.
+        so.publish({"type": "team", "subtask": st["id"], "status": st["status"], "final": True,
+                    "kind": st["kind"], "title": st["title"] or st["playbook"],
+                    "director": (so.get_session(st["director_id"]) or {}).get("name", ""),
+                    "workspace_id": st["workspace_id"]})
     if not st["worktree"] and st["kind"] in ("subagent", "reflect"):
         s = so.get_session(st["session_id"]) or {}
         _drop_skill(s.get("cwd"), s.get("name"))

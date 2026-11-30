@@ -785,6 +785,34 @@ if "split" in JS[JS.find("function fitTerm("):JS.find("function destroyTerm(")]:
 check("the terminal | side card divider drags, keys and persists one split", gaps,
       "one % on #world, pointer capture on #world, saved with cvSave, hidden when stacked")
 
+# Desktop notifications: only a final outcome notifies, only the shell, permission only from the switch's click.
+gaps = set()
+nf = JS[JS.index("function notifyFor("):JS.index("function notifyBlocker(")]
+js = nf + """const e = (o) => ({ type: "team", subtask: "st_1", title: "T", director: "D", kind: "subagent", final: true, ...o });
+console.log(JSON.stringify([notifyFor(e({status: "passed"}), ""), notifyFor(e({status: "failed"}), "W"),
+  notifyFor(e({status: "passed", kind: "handoff"}))?.title, notifyFor(e({status: "failed", kind: "handoff"}))?.title,
+  ...["queued", "running", "verifying", "fixing", "cancelled"].map((s) => notifyFor(e({status: s}))),
+  notifyFor(e({status: "passed", final: undefined})), notifyFor(e({status: "failed", final: undefined})),
+  notifyFor({type: "signal", status: "failed", final: true}), notifyFor(null)]));"""
+want = ('[{"title":"Sub-agent passed","body":"T · D","tag":"st_1"},{"title":"Sub-agent failed","body":"T · D · W",'
+        '"tag":"st_1"},"Handoff verified","Handoff failed",null,null,null,null,null,null,null,null,null]')
+try:
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20,
+                         env={**os.environ}).stdout.strip()
+    if out != want:
+        gaps.add(f"notifyFor must notify on final outcomes only (got {out!r})")
+except FileNotFoundError:
+    pass   # no node: the structural checks below still run
+toggle = JS[JS.index("async function notifyToggle("):JS.index("window.notifyToggle")]
+if JS.count("requestPermission") != 1 or "requestPermission" not in toggle or 'onchange="notifyToggle(this)"' not in HTML:
+    gaps.add("permission must be requested only by notifyToggle, the switch's handler")
+boot = JS[JS.index("if (PANE) {\n  // class .pane"):]
+pane, shell = boot.split("\n} else {\n", 1)
+if "notify" in pane or "notifySync();" not in shell or "if (PANE || !SUBS[view]) return;" not in JS:
+    gaps.add("only the shell may start notifications, or two panes notify twice")
+check("desktop notifications: final outcomes only, shell only, permission from the switch", gaps,
+      "one notification per outcome, asked for by a click")
+
 if fails:
     print("\n" + "\n\n".join(fails))
     sys.exit(1)

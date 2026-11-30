@@ -1473,6 +1473,11 @@
               <button class="tab" role="radio" data-theme-pref="light" onclick="setTheme('light')">Light</button>
               <button class="tab" role="radio" data-theme-pref="dark" onclick="setTheme('dark')">Dark</button>
             </div>
+            <label>Notifications</label>
+            <label class="sg-chk"><input type="checkbox" id="notify-on" role="switch" aria-describedby="notify-help notify-why"
+              onchange="notifyToggle(this)"> Desktop notifications</label>
+            <div id="notify-help" class="hint">When a sub-agent passes or fails</div>
+            <div id="notify-why" class="hint" aria-live="polite"></div>
           </section>
         </div>
       </div>

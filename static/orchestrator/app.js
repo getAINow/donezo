@@ -897,7 +897,7 @@ const PAGE_ENTER = {
   },
   performance: () => { showMsg("perf-msg", "Measuring…", true); perfLoad(); },
   removed: () => { showMsg("unreg-msg", "Looking…", true); unregLoad(); },
-  general: () => {},   // nút theme đã được applyTheme() đánh dấu
+  general: () => notifySync(),   // permission may have changed in the address bar
 };
 // Rời tab/mục: dừng poll Performance và xoá token gõ dở — đúng việc các hàm *Close của modal cũ làm.
 const PAGE_LEAVE = {
@@ -4680,6 +4680,68 @@ function connectSSE() {
   };
 }
 
+// ── Desktop notifications (shell only) ───────────────────────────────────────
+function notifyFor(ev, wsLabel) {
+  if (!ev || ev.type !== "team" || !ev.final || (ev.status !== "passed" && ev.status !== "failed")) return null;
+  const what = ev.kind === "handoff" ? (ev.status === "passed" ? "Handoff verified" : "Handoff failed")
+    : "Sub-agent " + ev.status;
+  return { title: what, body: [ev.title, ev.director, wsLabel].filter(Boolean).join(" · "), tag: ev.subtask };
+}
+
+function notifyBlocker() {
+  if (!window.isSecureContext) return "Not available: open Donezo on localhost or over https.";
+  if (!("Notification" in window) || !navigator.locks) return "Not available: this browser cannot show desktop notifications.";
+  return "";
+}
+const notifyOn = () => {
+  try { return !notifyBlocker() && Notification.permission === "granted" && localStorage.getItem("orch-notify") === "1"; }
+  catch { return false; }
+};
+
+let notifyStop = null;
+function notifySync() {
+  const why = notifyBlocker(), on = notifyOn(), box = $("notify-on");
+  box.checked = on;
+  box.disabled = !!why;
+  $("notify-why").textContent = why || (Notification.permission === "denied"
+    ? "Blocked by the browser: allow notifications for this site in the address bar." : "");
+  if (!on) { notifyStop?.(); notifyStop = null; return; }
+  if (notifyStop) return;
+  const ac = new AbortController();
+  let release = () => {};
+  notifyStop = () => { ac.abort(); release(); };
+  // One tab holds the stream: HTTP/1.1 allows 6 connections per origin, shared by every tab and pane.
+  navigator.locks.request("orch-notify", { signal: ac.signal }, () => new Promise((done) => {
+    const es = new EventSource("/api/events");   // unfiltered: every workspace, open or not
+    es.onmessage = (m) => { try { notifyShow(JSON.parse(m.data)); } catch (e) { console.error(e); } };
+    release = () => { es.close(); done(); };
+  })).catch(() => {});                           // aborted while another tab held it
+}
+
+async function notifyShow(ev) {
+  if (!notifyFor(ev) || !notifyOn()) return;
+  // The shell only reloads its workspace list on Home, so ask when the name is needed.
+  const list = await api("/api/workspaces").catch(() => WORKSPACES);
+  const ws = list.find((w) => w.id === ev.workspace_id);
+  const { title, body, tag } = notifyFor(ev, list.length > 1 ? ws?.name || ev.workspace_id : "");
+  const n = new Notification(title, { body, tag, icon: "/logo.png" });
+  n.onclick = async () => {
+    window.focus();
+    n.close();
+    if (!WORKSPACES.some((w) => w.id === ev.workspace_id)) await refreshAll();
+    openTeam(ev.workspace_id);
+  };
+}
+
+async function notifyToggle(box) {
+  const want = box.checked && !notifyBlocker();
+  // Must be asked from the click itself, or the browser ignores it.
+  if (want && Notification.permission !== "granted") await Notification.requestPermission();
+  try { localStorage.setItem("orch-notify", want ? "1" : "0"); } catch { /* private mode */ }
+  notifySync();
+}
+window.notifyToggle = notifyToggle;
+
 // ── Boot ────────────────────────────────────────────────────────────────────
 // Hai vai, hai đường khởi động. Xem chú thích PANE ở đầu file.
 const qs = new URLSearchParams(location.search);
@@ -4729,6 +4791,9 @@ if (PANE) {
   if (!location.search.includes("nosse")) connectSSE();
 } else {
   applyTheme(themePref());
+  notifySync();
+  window.addEventListener("storage", (e) => { if (e.key === "orch-notify") notifySync(); });
+  window.addEventListener("focus", notifySync);
   const st = shellLoad();
   const fromUrl = (qs.get("ws") || "").split(",").filter(Boolean);
   OPEN = (fromUrl.length ? fromUrl : (st.open || [])).slice(0, MAX_PANES);
