@@ -750,7 +750,9 @@ function paneFrame(id) {
     f.title = id;
     // ?nosse truyền xuống pane: EventSource giữ kết nối mãi nên trình duyệt headless
     // không bao giờ bắn 'load' — không có cờ này thì không test được shell tự động.
-    f.src = "/?pane=1&ws=" + encodeURIComponent(id)
+    // No agent → no terminal to wait for: the pane skips its loading screen from the first paint.
+    const empty = !HOME.sessions.some((s) => s.workspace_id === id && !s.team);
+    f.src = "/?pane=1&ws=" + encodeURIComponent(id) + (empty ? "&empty=1" : "")
           + (location.search.includes("nosse") ? "&nosse=1" : "");
     box.appendChild(f);
   }
@@ -1088,6 +1090,7 @@ function renderWsBanner() {
   const g = GROUPS.find((x) => x.id === w.group_id);
   $("ws-detail-title").innerHTML = (g ? `<span class="pb-grp">${esc(g.name)} /</span> ` : "")
     + `<b>${esc(w.name || w.id)}</b>`;
+  if (wsLoad) $("wl-name").textContent = w.name || w.id;
   $("ws-detail-path").textContent = w.root_dir || "";
   $("ws-detail-path").title = w.root_dir || "";
   $("ws-detail-path").hidden = !w.root_dir;
@@ -1432,9 +1435,10 @@ function connectTerm(t) {
        + (t.cli ? `&cli=${encodeURIComponent(t.cli)}` : "");
   t.ws = new WebSocket(`${proto}://${location.host}${path}`);
   t.ws.binaryType = "arraybuffer";
-  t.ws.onopen = () => { t.waiting = false; t.sent = ""; fitTerm(t, true); };
-  t.ws.onmessage = (e) => t.term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data));
+  t.ws.onopen = () => { t.waiting = false; t.sent = ""; fitTerm(t, true); t.readyBy = performance.now() + 5000; termSettle(t, 5000); };
+  t.ws.onmessage = (e) => { t.term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data)); termSettle(t, 150); };
   t.ws.onclose = (e) => {
+    termReady(t);
     if (e.code === 4001) { scheduleRefresh(); return; }   // nvim tự thoát (:q, ZZ): card đã đóng ở server
     if (e.code === 4409) {
       if (!t.waiting) t.term.write(`\x1b[33m${e.reason || "Agent is working"}, terminal opens when it finishes…\x1b[0m\r\n`);
@@ -1444,6 +1448,21 @@ function connectTerm(t) {
     }
     if (t.term) t.term.write("\r\n\x1b[31m[disconnected — press 🔄 to reload]\x1b[0m\r\n");
   };
+}
+
+// Loading screen: a terminal is ready once its output is drawn and has gone quiet, its socket closed, or 5 s
+// after it opened (a CLI that prints nothing). write("") calls back after everything received so far is drawn.
+function termSettle(t, ms) {
+  if (t.ready || !wsLoad) return;
+  clearTimeout(t.readyT);
+  t.readyT = setTimeout(() => { if (cvTerms[t.key] === t) t.term.write("", () => termReady(t)); },
+                        Math.min(ms, t.readyBy - performance.now()));
+}
+function termReady(t) {
+  if (t.ready) return;
+  t.ready = true;
+  clearTimeout(t.readyT);
+  wsLoadTick();
 }
 
 // Cửa sổ đang ẩn (nằm trong [inert]) giữ nguyên cỡ cũ: báo PTY một cỡ mới là CLI vẽ lại cả màn.
@@ -1757,6 +1776,37 @@ function editorCardHtml(st) {
   </div>`;
 }
 
+// ── Pane loading screen: first load only, until every terminal slot is ready ──
+// Pure: percent never goes back and is 100 only when all are ready; 0 slots = done; cap = 10 s + 0.5 s each.
+const loadCap = (n) => 10000 + 500 * n;
+function loadStep(ready, total, prev, ms) {
+  const pct = !total ? 100 : Math.max(prev, ready >= total ? 100 : Math.min(99, Math.round(ready / total * 100)));
+  return { pct, done: pct === 100 || ms >= loadCap(total) };
+}
+let wsLoad = null;   // { pct, cap } while html.ws-loading covers the pane (set in its <head>)
+function wsLoadTick() {
+  if (!wsLoad) return;
+  const ts = Object.values(cvTerms), ready = ts.filter((t) => t.ready).length, ms = performance.now();
+  const { pct, done } = loadStep(ready, ts.length, wsLoad.pct, ms);
+  wsLoad.pct = pct;
+  $("wl-bar").style.setProperty("--p", pct / 100);
+  $("wl-bar").setAttribute("aria-valuenow", pct);
+  $("wl-pct").textContent = pct + "%";
+  $("wl-count").textContent = `${ready} of ${ts.length} terminal${ts.length === 1 ? "" : "s"}`;
+  if (done) return wsLoadEnd();
+  clearTimeout(wsLoad.cap);
+  wsLoad.cap = setTimeout(wsLoadTick, loadCap(ts.length) - ms);
+}
+function wsLoadEnd() {
+  if (!wsLoad) return;
+  clearTimeout(wsLoad.cap);
+  wsLoad = null;
+  document.documentElement.classList.remove("ws-loading");
+  $("ws-detail-view").inert = false;
+  $("ws-detail-view").removeAttribute("aria-busy");
+  fitAll();   // fits skipped under [inert] while covered
+}
+
 // Shown terminal now, hidden ones one per idle period (they must still all open: queued signals go through them).
 // xterm measures glyphs via offsetWidth, a layout of the whole page, so N terminals opened in one frame cost ~N².
 let termIdle = 0;
@@ -1766,7 +1816,7 @@ function startTerms() {
   const next = todo.find((t) => !t.started);
   if (!next || termIdle) return;
   const run = () => { termIdle = 0; if (cvTerms[next.key] === next && !next.started) startTerm(next); startTerms(); };
-  termIdle = window.requestIdleCallback ? requestIdleCallback(run, { timeout: 300 }) : setTimeout(run, 50);
+  termIdle = wsLoad ? setTimeout(run, 0) : window.requestIdleCallback ? requestIdleCallback(run, { timeout: 300 }) : setTimeout(run, 50);
 }
 
 function attachTerms() {
@@ -3668,6 +3718,7 @@ async function refreshNow() {
     $("team-live").textContent = crewN;
     cvRuns = runs.items;
     renderCanvas(work, signals.items);
+    wsLoadTick();
     if (paneFocusSid) paneFocusTry();
     renderAttn(work, signals.items);
     fillSignalForm(work);
@@ -3676,7 +3727,7 @@ async function refreshNow() {
     actSignals = signals.items; actRuns = runs.items; actSessions = sessions;
     if (boardVisible()) boardLoad().catch(() => {});
     renderActivity();
-  } catch (e) { console.error(e); if (!PANE) setConn(false); }
+  } catch (e) { console.error(e); if (!PANE) setConn(false); wsLoadEnd(); }
 }
 
 // ── Team: đội sub-agent của director (pstack) ────────────────────────────────
@@ -4634,6 +4685,11 @@ if (PANE) {
   // class .pane đã được gắn vào <html> từ script trong <head> (trước paint).
   currentWS = qs.get("ws") || "";
   $("ws-detail-view").hidden = false;
+  if (document.documentElement.classList.contains("ws-loading")) {
+    wsLoad = { pct: 0, cap: setTimeout(wsLoadEnd, loadCap(0)) };   // sessions never arrive → still lifts
+    $("ws-detail-view").inert = true;
+    $("ws-detail-view").setAttribute("aria-busy", "true");
+  }
   $("hdr-ws").hidden = false;
   cvInit();
   // ?tab= thắng trạng thái đã lưu: mọi màn của dashboard đều phải mở lại được bằng một URL.

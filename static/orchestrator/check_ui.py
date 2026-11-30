@@ -148,6 +148,39 @@ if "startTerms();" not in JS[JS.index("function markSelection()"):JS.index("func
 check("opening a workspace starts the shown terminal first, hidden ones staggered, hidden cards skip layout",
       gaps, "without it 15 agents freeze the page ~5 s (xterm glyph measuring lays out every card)")
 
+# 7c · A pane's first load sits behind a loading screen until every terminal is ready: percent never goes back,
+# 100 only when all are ready, 0 terminals = done at once, and a cap so a broken terminal never traps the user.
+import os
+import subprocess
+gaps = set()
+_ls = JS[JS.index("const loadCap = "):JS.index("let wsLoad = null;")]
+js = _ls + """const r = [loadStep(0, 0, 0, 0), loadStep(1, 3, 67, 0), loadStep(14, 15, 87, 0), loadStep(15, 15, 93, 0),
+  loadStep(199, 200, 0, 0), loadStep(0, 4, 0, 11999), loadStep(0, 4, 0, 12000)];
+let prev = 0, back = false; for (let i = 0; i <= 15; i++) { const s = loadStep(i, 15, prev, 0); back ||= s.pct < prev; prev = s.pct; }
+console.log(JSON.stringify([...r.map((s) => [s.pct, s.done]), back]));"""
+want = "[[100,true],[67,false],[93,false],[100,true],[99,false],[0,false],[0,true],false]"
+try:
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20, env={**os.environ}).stdout.strip()
+    if out != want:
+        gaps.add(f"loadStep: percent never back, 100 only when all ready, 0 slots done, cap 10 s + 0.5 s each (got {out!r})")
+except FileNotFoundError:
+    pass   # no node: the structural checks below still run
+_head = HTML[:HTML.index("</script>")]
+if 'if (q.has("pane") && !q.has("empty")) document.documentElement.classList.add("ws-loading")' not in _head:
+    gaps.add("the <head> script must cover a new pane (unless the shell says it is empty) before its first paint")
+if re.search(r"classList\.(add|toggle)\([^)]*ws-loading", JS):
+    gaps.add("app.js may only lift the loading screen: a pane shows it on its first load only, never again")
+_bar = HTML[HTML.index('id="ws-load"'):][:600]
+if not all(a in _bar for a in ('role="progressbar"', 'aria-valuemin="0"', 'aria-valuemax="100"', "aria-valuenow", "aria-label")):
+    gaps.add("#ws-load needs a progressbar with aria-valuemin/max/now and a label")
+if not re.search(r"prefers-reduced-motion: reduce\) \{ \.wl-bar > span \{ transition: none; \}", HTML):
+    gaps.add("the bar must not animate with prefers-reduced-motion")
+_ct = JS[JS.index("function connectTerm("):JS.index("function termSettle(")]
+if "termReady(t)" not in _ct or "termSettle(t, 5000)" not in _ct or "termSettle(t, 150)" not in _ct:
+    gaps.add("connectTerm must mark a terminal ready on close, after its output goes quiet, or 5 s after it opened")
+check("a new pane shows a loading screen until its terminals are ready, once", gaps,
+      "a half-loaded workspace, a bar that goes back, or a screen that never lifts")
+
 # 8 · Canvas tự do (pan, zoom, kéo, giãn, minimap, mũi tên, thanh chip) đã bỏ hẳn: bố cục cố định.
 gaps = set(re.findall(r"\b(?:cvZoom|cvFit|applyView|snapPairs|layoutZones|applySize|refitNode|saveNodeGeom"
                       r"|redrawMinimap|mmInit|redrawEdges|renderWinBar)\b|win-chips|cv-toolbar|id=\"minimap\"",
