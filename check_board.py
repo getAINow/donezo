@@ -450,6 +450,32 @@ async def case_j():
         check("j) ...so the director may still change it", not ok.startswith("⛔") and card(cid)["status"] == "todo", ok)
 
 
+async def case_o():
+    """A claim with no person (made before claims, or while no name was known) is the director's own,
+    unless it names another agent."""
+    for label, by, agent_name in (("a) agent only", "", "alpha"), ("b) both empty", "", ""),
+                                  ("c) another person", "Someone Else", "alpha"),
+                                  ("d) another agent", "", "other-agent")):
+        cid = await add("alpha", "Old claim")
+        team._exec("UPDATE board_cards SET status = 'in_progress', claimed_by = ?, claimed_agent = ? WHERE id = ?",
+                   (by, agent_name, cid))
+        link = board.check_link(WS, cid, so.get_session("dir-3"))
+        r1 = await signal_mcp.board_update(from_role="alpha", card_id=cid, title="Mine")
+        held = card(cid)["title"]
+        r2 = await signal_mcp.board_update(from_role="alpha", card_id=cid, status="done")
+        c = card(cid)
+        got = f"{board.person()} | {link} | {r1} | {r2} | {dict(c)}"
+        if label[0] in "ab":
+            check(f"o{label}, no person: the director's link, title edit and move to done succeed",
+                  board.person() == "Tester One" and not link and not r1.startswith("⛔") and held == "Mine"
+                  and not r2.startswith("⛔") and c["status"] == "done", got)
+        else:
+            who = " · ".join(x for x in (by, agent_name) if x)
+            check(f"o{label}: refused, naming the holder",
+                  all(who in x for x in (link, r1, r2)) and r1.startswith("⛔") and r2.startswith("⛔")
+                  and (c["title"], c["status"]) == ("Old claim", "in_progress"), got)
+
+
 def case_n():
     """Rule 8: cards with no director (owner_id '') stay in the table and are on no board."""
     now = so._now()
@@ -551,7 +577,7 @@ async def case_m():
 
 
 async def main():
-    for case in (case_a, case_b, case_c, case_d, case_e, case_j, case_k, case_l, case_m, case_n, case_f, case_g,
+    for case in (case_a, case_b, case_c, case_d, case_e, case_j, case_o, case_k, case_l, case_m, case_n, case_f, case_g,
                  case_h, case_i):
         try:
             res = case()
