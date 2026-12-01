@@ -815,6 +815,7 @@
   .tb-head button { margin-left: auto; font-size: 11px; padding: 2px 8px; }
   .bd-card { text-align: left; color: var(--text); padding: 9px 11px; }
   .bd-card:hover { border-color: var(--border-strong); }
+  .bd-card .bd-who { display: block; margin-top: 4px; }
   .bd-num { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; margin-right: 6px; }
   /* Hộp thoại không bao giờ cao quá cửa sổ: thân card dài cuộn bên trong. */
   .modal.bd-m { width: min(640px, 100%); display: grid; gap: 10px; font-size: 13px; }
@@ -1626,13 +1627,13 @@
       </div>
     </div>
 
-    <!-- Board: backlog của một agent (không phải phiên đội). Chỉ GIỮ việc — sub-agent làm.
+    <!-- Board: backlog chung của workspace (director dùng, không phải phiên đội). Chỉ GIỮ việc — sub-agent làm.
          Cột do boardRender() dựng. -->
     <div id="tab-board" hidden>
       <div class="team-wrap">
         <div class="team-head">
-          <label for="bd-agent" class="hint">Board of</label>
-          <select id="bd-agent" class="mini" onchange="boardPick(this.value)" title="Whose board to show"></select>
+          <label for="bd-agent" class="hint">Agent</label>
+          <select id="bd-agent" class="mini" onchange="boardPick(this.value)" title="Show the cards of one agent, or all"></select>
           <span id="bd-msg" class="hint"></span>
         </div>
         <div id="bd-empty" class="tb-empty" hidden></div>

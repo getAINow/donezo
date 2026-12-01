@@ -1,9 +1,16 @@
-"""Board: the backlog of a director (any agent card that is not a team session).
+"""Board: the backlog of a workspace, shared by its directors (any agent card that is not a team session).
+
+A card in in_progress is HELD by the agent that took it (owner_id): other agents may not change or
+link it until it leaves in_progress; the user (HTTP routes) always may. Deleting leaves a tombstone
+(deleted_at) so the card's uid can travel to other machines later.
 
 The board only HOLDS work. Work is done by the director's sub-agents (team.spawn_subagent); a card
 linked to one follows that task's status automatically (on_subtask, called from team._update).
 Like team.py, this module never imports session_orchestrator at module level.
 """
+
+import time
+import uuid
 
 import team
 
@@ -19,7 +26,7 @@ def migrate(conn):
         CREATE TABLE IF NOT EXISTS board_cards (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             workspace_id TEXT NOT NULL DEFAULT 'default',
-            owner_id TEXT NOT NULL,                   -- the agent card (session id) whose backlog it is
+            owner_id TEXT NOT NULL,                   -- local agent that added or last took it ('' = none)
             title TEXT NOT NULL,
             body TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'todo',      -- one of STATUSES
@@ -36,6 +43,36 @@ def migrate(conn):
     conn.execute("UPDATE board_cards SET status = 'dropped', note = 'proposal, planner removed' "
                  "WHERE status = 'proposed'")
     conn.execute("DROP TABLE IF EXISTS planners")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(board_cards)")}
+    for col in ("uid", "created_by", "claimed_by", "claimed_agent", "deleted_at"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE board_cards ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+    for (cid,) in conn.execute("SELECT id FROM board_cards WHERE uid = ''").fetchall():
+        conn.execute("UPDATE board_cards SET uid = ? WHERE id = ?", (uuid.uuid4().hex, cid))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_board_cards_uid ON board_cards(uid) WHERE uid != ''")
+    # Once, when holding arrives: a card already in progress is held by its owner, if that agent still exists.
+    if "claimed_agent" not in cols and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'").fetchone():
+        conn.execute("UPDATE board_cards SET claimed_agent = COALESCE((SELECT name FROM sessions "
+                     "WHERE sessions.id = board_cards.owner_id), '') WHERE status = 'in_progress'")
+
+
+_PERSON = {}
+
+
+def person():
+    """The person's name on cards: setting board_user, else git's global user.name ('' without git)."""
+    if name := team._so().get_setting("board_user").strip():
+        return name
+    if time.monotonic() - _PERSON.get("at", -1e9) > 300:
+        rc, out = team._git(["config", "--global", "user.name"], None, timeout=10)
+        _PERSON.update(at=time.monotonic(), name=out.strip() if rc == 0 else "")
+    return _PERSON["name"]
+
+
+def holder(card):
+    """Who holds an in_progress card, for messages and the board: 'person · agent'."""
+    return " · ".join(x for x in (card["claimed_by"], card["claimed_agent"]) if x)
 
 
 def _publish(card):
@@ -44,15 +81,21 @@ def _publish(card):
 
 
 def get(ws, card_id):
-    return team._row("SELECT * FROM board_cards WHERE id = ? AND workspace_id = ?", (int(card_id), ws))
+    """A live card (deleted ones are gone for everyone)."""
+    return team._row("SELECT * FROM board_cards WHERE id = ? AND workspace_id = ? AND deleted_at = ''",
+                     (int(card_id), ws))
 
 
-def list_cards(ws, owner_id, status=""):
-    """Newest first, each with the linked task's live status (task_status, '' if none)."""
+def list_cards(ws, owner_id="", status=""):
+    """The workspace's live cards, newest first, each with the linked task's live status (task_status,
+    '' if none). owner_id set = only that agent's cards (a filter, nothing more)."""
     q = ("SELECT c.*, COALESCE(s.status, '') task_status FROM board_cards c "
          "LEFT JOIN subtasks s ON s.id = c.subtask_id AND c.subtask_id != '' "
-         "WHERE c.workspace_id = ? AND c.owner_id = ?")
-    args = [ws, owner_id]
+         "WHERE c.workspace_id = ? AND c.deleted_at = ''")
+    args = [ws]
+    if owner_id:
+        q += " AND c.owner_id = ?"
+        args.append(owner_id)
     if status:
         q += " AND c.status = ?"
         args.append(status)
@@ -62,7 +105,7 @@ def list_cards(ws, owner_id, status=""):
 def open_counts(ws):
     """{owner_id: cards still to do or in progress} for the agent picker's default."""
     return {r["owner_id"]: r["n"] for r in team._rows(
-        "SELECT owner_id, COUNT(*) n FROM board_cards WHERE workspace_id = ? "
+        "SELECT owner_id, COUNT(*) n FROM board_cards WHERE workspace_id = ? AND deleted_at = '' "
         "AND status IN ('todo', 'in_progress') GROUP BY owner_id", (ws,))}
 
 
@@ -77,24 +120,33 @@ def add(ws, owner_id, title, body="", source="user"):
     if not title:
         return {"error": "title is required"}
     now = so._now()
-    cid = team._exec("INSERT INTO board_cards (workspace_id, owner_id, title, body, source, created_at, "
-                     "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                     (ws, owner_id, title[:200], str(body or ""), source, now, now))
+    cid = team._exec("INSERT INTO board_cards (workspace_id, owner_id, title, body, source, uid, created_by, "
+                     "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (ws, owner_id, title[:200], str(body or ""), source, uuid.uuid4().hex, person(), now, now))
     card = get(ws, cid)
     _publish(card)
     return card
 
 
-def update(ws, card_id, owner_id="", status=None, title=None, body=None, note=None, subtask_id=None):
-    """owner_id set = only that agent's card. None/'' leaves a field as it is (body: None only)."""
+def update(ws, card_id, agent=None, status=None, title=None, body=None, note=None, subtask_id=None):
+    """agent: the acting agent's session (None = the user or an automatic change), refused on a card
+    another agent holds. None/'' leaves a field as it is (body: None only)."""
     card = get(ws, card_id)
-    if not card or (owner_id and card["owner_id"] != owner_id):
+    if not card:
         return {"error": "not found"}
+    if agent and (err := _held(card, agent)):
+        return {"error": err}
     fields = {}
     if status:
         if status not in STATUSES:
             return {"error": f"status must be one of: {', '.join(STATUSES)}"}
         fields["status"] = status
+        if status == "in_progress" and card["status"] != status:
+            fields["claimed_by"] = person()
+            if agent:
+                fields.update(owner_id=agent["id"], claimed_agent=agent["name"])
+        elif status != "in_progress":
+            fields.update(claimed_by="", claimed_agent="")
     if title is not None and str(title).strip():
         fields["title"] = str(title).strip()[:200]
     if body is not None:
@@ -117,19 +169,30 @@ def delete(ws, card_id):
     card = get(ws, card_id)
     if not card:
         return {"error": "not found"}
-    team._exec("DELETE FROM board_cards WHERE id = ?", (card["id"],))
+    now = team._so()._now()
+    team._exec("UPDATE board_cards SET deleted_at = ?, updated_at = ? WHERE id = ?", (now, now, card["id"]))
     _publish(card)
     return {"ok": True}
 
 
-def check_link(ws, card_id, director_id):
+def _held(card, agent):
+    """'' if the agent may change the card, else who holds it."""
+    if card["status"] == "in_progress" and card["owner_id"] != agent["id"]:
+        return (f"card {card['id']} is in progress, held by {holder(card) or 'someone else'}: "
+                f"leave it, or ask the user to move it back to todo")
+    return ""
+
+
+def check_link(ws, card_id, director):
     """spawn_subagent(card_id=…): '' if the director may start work on it, else why not."""
+    if team.is_team_session(director):
+        return "sub-agents and verifiers have no board"
     card = get(ws, card_id)
-    if not card or card["owner_id"] != director_id:
-        return f"card {card_id} is not on your board"
+    if not card:
+        return f"card {card_id} not found"
     if card["status"] in FINAL:
         return f"card {card_id} is {card['status']}: move it back to todo first"
-    return ""
+    return _held(card, director)
 
 
 def _auto(st):
@@ -151,7 +214,7 @@ def _auto(st):
 def on_subtask(st):
     """team._update calls this after every write to a subtask: spawn, finish, cancel, discard and
     sweep_merged's cleanup all pass through there."""
-    card = team._row("SELECT * FROM board_cards WHERE subtask_id = ?", (st["id"],))
+    card = team._row("SELECT * FROM board_cards WHERE subtask_id = ? AND deleted_at = ''", (st["id"],))
     if not card or card["status"] in FINAL:
         return
     status, note = _auto(st)

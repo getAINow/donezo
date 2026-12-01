@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Guards for a director's board: the backlog of cards an agent holds.
+"""Guards for the workspace's board: the backlog of cards its directors share.
 
 Runs the real MCP tools, the real team state machine and the real HTTP routes against a throwaway
 database, a real git repo and a scripted fake CLI. What can go wrong quietly:
-  - an agent reading or moving another agent's cards, or a sub-agent using a board at all;
+  - an agent changing or starting a card another agent holds (in_progress), or a sub-agent using a
+    board at all; a director not seeing the cards another director added;
+  - a deleted card coming back (a list, a count, a link, its sub-agent's progress);
+  - a migration losing cards, their status, or giving two cards the same uid;
   - a card that says "in progress" long after its sub-agent failed, or "done" before the work is
     merged;
   - one workspace's cards showing through another workspace's API;
@@ -39,7 +42,10 @@ os.environ.update({
     "ORCH_DB": "check_board", "ORCH_WORKSPACES_ROOT": str(TMP / "ws"), "ORCH_DRY_RUN": "1",
     "CLAUDE_BIN": str(BIN / ("claude" + EXE)), "ORCH_AGY_BIN": str(BIN / ("agy" + EXE)),
     "ORCH_SUBTASK_MAX_ATTEMPTS": "1",
+    # The person's name comes from git's global config: never the real one.
+    "GIT_CONFIG_GLOBAL": str(TMP / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
 })
+(TMP / "gitconfig").write_text("[user]\n\tname = Tester One\n", encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import session_orchestrator as so   # noqa: E402
@@ -84,6 +90,8 @@ so.register_session("dir-1", "lead", cwd=str(REPO), model="", workspace_id=WS)
 so.register_session("dir-2", "peer", cwd=str(REPO), model="", workspace_id=WS)
 so.register_session("sub-x", "sub-x-feature", cwd=str(REPO), model="", workspace_id=WS)
 team._set_team("sub-x", "dir-1", "subagent")
+so.register_session("dir-3", "alpha", cwd=str(REPO), model="", workspace_id=WS)
+so.register_session("dir-4", "beta", cwd=str(REPO), model="", workspace_id=WS)
 
 BUILD = {}       # subtask id → "commit" | "read" | "crash"
 
@@ -143,13 +151,14 @@ async def add(role, title, body=""):
 async def case_a():
     res = await signal_mcp.board_add(from_role="lead", title="Write the docs", body="guide page")
     c = card(cid_of(res))
-    check("a) board_add makes a todo card for the caller, source agent",
+    check("a) board_add makes a todo card for the caller, source agent, with a uid and the person's name",
           c and c["status"] == "todo" and c["owner_id"] == "dir-1" and c["source"] == "agent"
-          and c["body"] == "guide page", f"{res} {c}")
+          and c["body"] == "guide page" and len(c["uid"]) == 32 and c["created_by"] == "Tester One"
+          and c["deleted_at"] == "", f"{res} {c and dict(c)}")
     mine = await signal_mcp.board_list(from_role="lead")
     theirs = await signal_mcp.board_list(from_role="peer")
-    check("a) board_list shows the caller's cards; another agent sees none",
-          "Write the docs" in mine and theirs == "Your board is empty.", f"{mine[:120]} / {theirs}")
+    check("a) board_list shows the workspace's cards to every director",
+          "Write the docs" in mine and "Write the docs" in theirs, f"{mine[:120]} / {theirs[:120]}")
     refused = [await signal_mcp.board_add(from_role="sub-x-feature", title="sneak"),
                await signal_mcp.board_list(from_role="sub-x-feature"),
                await signal_mcp.board_update(from_role="sub-x-feature", card_id=c["id"], status="done")]
@@ -167,8 +176,8 @@ async def case_b():
     check("b) board_update changes status, title and body",
           (c["status"], c["title"], c["body"]) == ("in_progress", "New title", "details"), f"{res} {c}")
     other = await signal_mcp.board_update(from_role="peer", card_id=cid, status="dropped")
-    check("b) another agent's card is refused", other.startswith("⛔") and card(cid)["status"] == "in_progress",
-          other)
+    check("b) a card another agent holds is refused, naming the holder",
+          other.startswith("⛔") and "lead" in other and card(cid)["status"] == "in_progress", other)
     bad = await signal_mcp.board_update(from_role="lead", card_id=cid, status="blocked")
     check("b) an invalid status is refused", bad.startswith("⛔") and card(cid)["status"] == "in_progress", bad)
     bad = await signal_mcp.board_list(from_role="lead", status="blocked")
@@ -194,9 +203,11 @@ async def case_c():
     team.cancel(st)
     await drain()
     theirs = await add("peer", "Peer's work")
+    await signal_mcp.board_update(from_role="peer", card_id=theirs, status="in_progress")
     res = await spawn(theirs)
-    check("c) someone else's card is refused", str(res).startswith("⛔") and card(theirs)["subtask_id"] == "",
-          str(res))
+    check("c) a card another agent holds is refused, naming the holder",
+          str(res).startswith("⛔") and "peer" in str(res) and card(theirs)["subtask_id"] == "", str(res))
+    await signal_mcp.board_update(from_role="peer", card_id=theirs, status="todo")
     await signal_mcp.board_update(from_role="lead", card_id=cid, status="done")
     n = len(team._rows("SELECT id FROM subtasks"))
     res = await spawn(cid)
@@ -291,7 +302,8 @@ async def case_e():
               r1.status_code == 404 and r2.status_code == 404 and card(made["id"])["status"] == "in_progress",
               f"{r1.status_code} {r2.status_code}")
         r = await c.delete(f"/api/board/{made['id']}", params={"workspace_id": WS})
-        check("e) DELETE /api/board/<id> removes it", r.status_code == 200 and card(made["id"]) is None, r.text)
+        check("e) DELETE /api/board/<id> leaves a tombstone",
+              r.status_code == 200 and card(made["id"])["deleted_at"], r.text)
 
 
 async def case_f():
@@ -364,13 +376,158 @@ async def case_i():
     mine = sorted(n for n in names if n.startswith("board_") or "brief" in n)
     check("i) the board MCP tools are add, list and update only", mine == ["board_add", "board_list", "board_update"],
           str(mine))
+    docs = {t.name: t.description for t in await signal_mcp.mcp.list_tools() if t.name in mine}
+    check("i) every board tool speaks of the workspace's board; list and update explain holding",
+          all("the workspace's board" in d.lower() for d in docs.values())
+          and all("held" in docs[n] or "holds" in docs[n] for n in ("board_list", "board_update")), str(docs)[:300])
     routes = sorted((r.path, sorted(r.methods)) for r in board.routes(None, None, None))
     check("i) the board HTTP routes are list (GET) and one card (POST, DELETE) only",
           routes == [("/api/board", ["GET", "HEAD"]), ("/api/board/{cid:int}", ["DELETE", "POST"])], str(routes))
 
 
+async def case_j():
+    """Rules 1-3: one board per workspace; an in_progress card is held by the agent that took it."""
+    import httpx
+    cid = await add("alpha", "Shared work")
+    seen = await signal_mcp.board_list(from_role="beta")
+    r = await signal_mcp.board_update(from_role="beta", card_id=cid, title="Shared work 2", status="in_progress")
+    c = card(cid)
+    check("j) another director sees the card, edits it and takes it (owner, agent, person)",
+          f'"id": {cid}' in seen and (c["title"], c["status"], c["owner_id"], c["claimed_agent"], c["claimed_by"])
+          == ("Shared work 2", "in_progress", "dir-4", "beta", "Tester One"), f"{r} {dict(c)}")
+    rows = json.loads(await signal_mcp.board_list(from_role="alpha", status="in_progress"))
+    check("j) board_list shows the holder of an in_progress card",
+          any(x["id"] == cid and x["held_by"] == "Tester One · beta" for x in rows), str(rows)[:300])
+    r1 = await signal_mcp.board_update(from_role="alpha", card_id=cid, title="steal")
+    r2 = await spawn(cid, role="alpha")
+    c = card(cid)
+    check("j) the other agent's update and spawn link are refused, naming the holder",
+          r1.startswith("⛔") and "beta" in r1 and str(r2).startswith("⛔") and "beta" in str(r2)
+          and (c["title"], c["subtask_id"]) == ("Shared work 2", ""), f"{r1} / {r2}")
+    mine = await signal_mcp.board_update(from_role="beta", card_id=cid, body="still mine")
+    check("j) the holder may still change it", not mine.startswith("⛔") and card(cid)["body"] == "still mine", mine)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
+                                 base_url="http://test") as cl:
+        r1 = await cl.post(f"/api/board/{cid}", json={"workspace_id": WS, "title": "User edit"})
+        r2 = await cl.post(f"/api/board/{cid}", json={"workspace_id": WS, "status": "todo"})
+        c = card(cid)
+        check("j) the user edits and moves a held card; leaving in_progress clears the claim",
+              r1.status_code == r2.status_code == 200 and (c["title"], c["status"], c["claimed_by"], c["claimed_agent"])
+              == ("User edit", "todo", "", ""), f"{r1.text} {r2.text}")
+        st = await spawn(cid, role="alpha")
+        c = card(cid)
+        check("j) once free, the other agent takes it by linking a sub-agent",
+              not str(st).startswith("⛔") and (c["status"], c["owner_id"], c["claimed_agent"], c["claimed_by"],
+                                                c["subtask_id"]) == ("in_progress", "dir-3", "alpha", "Tester One", st),
+              f"{st} {dict(c)}")
+        team.cancel(st)
+        await drain()
+        c = card(cid)
+        check("j) its task cancelled → todo and free again", (c["status"], c["claimed_by"], c["claimed_agent"])
+              == ("todo", "", ""), str(dict(c)))
+        r = await cl.post(f"/api/board/{cid}", json={"workspace_id": WS, "status": "in_progress"})
+        c = card(cid)
+        check("j) a user move into in_progress sets the person and keeps the owner",
+              r.status_code == 200 and (c["owner_id"], c["claimed_by"], c["claimed_agent"]) == ("dir-3", "Tester One", ""),
+              str(dict(c)))
+        refused = await signal_mcp.board_update(from_role="beta", card_id=cid, status="todo")
+        check("j) ...and that owner then holds it against other agents", refused.startswith("⛔"), refused)
+        await cl.post(f"/api/board/{cid}", json={"workspace_id": WS, "status": "todo"})
+
+
+async def case_k():
+    """Rule 5: delete leaves a tombstone that nothing lists, counts, changes, links or revives."""
+    import httpx
+    cid = await add("alpha", "To delete")
+    st = await spawn(cid, role="alpha")
+    before = board.open_counts(WS).get("dir-3", 0)
+    uid = card(cid)["uid"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
+                                 base_url="http://test") as cl:
+        r = await cl.delete(f"/api/board/{cid}", params={"workspace_id": WS})
+        listed = (await cl.get("/api/board", params={"workspace_id": WS})).json()["cards"]
+        again = await cl.delete(f"/api/board/{cid}", params={"workspace_id": WS})
+    c = card(cid)
+    check("k) DELETE keeps the row with deleted_at and its uid",
+          r.status_code == 200 and c and c["deleted_at"] and c["updated_at"] == c["deleted_at"] and c["uid"] == uid,
+          f"{r.text} {c and dict(c)}")
+    lists = [await signal_mcp.board_list(from_role=n) for n in ("alpha", "beta", "lead")]
+    check("k) a deleted card is in no list and no open count",
+          all(x["id"] != cid for x in listed) and not any(f'"id": {cid},' in x for x in lists)
+          and board.open_counts(WS).get("dir-3", 0) == before - 1 and again.status_code == 404,
+          f"{before} → {board.open_counts(WS)}")
+    u = await signal_mcp.board_update(from_role="alpha", card_id=cid, status="todo")
+    s2 = await spawn(cid, role="alpha")
+    check("k) board_update and a spawn link on it are refused as not found",
+          u.startswith("⛔") and "not found" in u and str(s2).startswith("⛔") and "not found" in str(s2), f"{u} / {s2}")
+    team.cancel(st)
+    await drain()
+    c = card(cid)
+    check("k) its sub-agent's later status change does not revive it",
+          c["deleted_at"] and c["status"] == "in_progress" and "cancelled" not in c["note"], str(dict(c)))
+
+
+def case_l():
+    """Rule 8: a board made before holding (two agents, every status) keeps every card."""
+    old = sqlite3.connect(TMP / "old2.db")
+    old.executescript("""CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+        INSERT INTO sessions VALUES ('s1', 'first'), ('s2', 'second');
+        CREATE TABLE board_cards (id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workspace_id TEXT NOT NULL DEFAULT 'default', owner_id TEXT NOT NULL, title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'todo',
+        source TEXT NOT NULL DEFAULT 'user', subtask_id TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);""")
+    seed = [("s1", "t1", "b1", "todo"), ("s1", "t2", "b2", "in_progress"), ("s2", "t3", "b3", "done"),
+            ("s2", "t4", "b4", "dropped"), ("s2", "t5", "", "in_progress"), ("gone", "t6", "b6", "in_progress")]
+    old.executemany("INSERT INTO board_cards (owner_id, title, body, status, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, 't', 't')", seed)
+    board.migrate(old)
+    first = list(old.iterdump())
+    board.migrate(old)
+    second = list(old.iterdump())
+    rows = old.execute("SELECT id, owner_id, title, body, status, uid, claimed_agent, claimed_by, deleted_at, "
+                       "created_by FROM board_cards ORDER BY id").fetchall()
+    old.close()
+    check("l) migrate keeps id, owner, title, body and status of every card",
+          [r[:5] for r in rows] == [(i + 1, *s) for i, s in enumerate(seed)], str(rows))
+    check("l) every card gets its own uid; none is deleted",
+          len({r[5] for r in rows}) == len(rows) and all(len(r[5]) == 32 and r[8] == "" for r in rows), str(rows))
+    check("l) an in_progress card is held by its owner's name if that agent still exists",
+          [r[6] for r in rows] == ["", "first", "", "", "second", ""] and all(r[7] == r[9] == "" for r in rows),
+          str(rows))
+    check("l) a second migrate changes nothing", first == second, "dump differs")
+
+
+async def case_m():
+    """Rule 4: the person's name is the board_user setting, else git's user.name, else ''."""
+    so.set_setting("board_user", "Board Person")
+    named = board.person()
+    so.set_setting("board_user", "")
+    board._PERSON.clear()
+    plain = board.person()
+    path, cfg = os.environ["PATH"], os.environ["GIT_CONFIG_GLOBAL"]
+    results = []
+    try:
+        for env in ({"PATH": str(TMP / "no-git")}, {"GIT_CONFIG_GLOBAL": str(TMP / "empty-gitconfig")}):
+            os.environ.update(env)
+            board._PERSON.clear()
+            cid = await add("alpha", "No name")
+            r = await signal_mcp.board_update(from_role="alpha", card_id=cid, status="in_progress")
+            c = card(cid)
+            results.append((board.person(), c["created_by"], c["claimed_by"], c["claimed_agent"], r.startswith("⛔")))
+            os.environ.update(PATH=path, GIT_CONFIG_GLOBAL=cfg)
+    finally:
+        os.environ.update(PATH=path, GIT_CONFIG_GLOBAL=cfg)
+        board._PERSON.clear()
+    check("m) board_user wins over git; else git's global user.name", (named, plain) == ("Board Person", "Tester One"),
+          f"{named} / {plain}")
+    check("m) without git or without user.name, cards are added and taken with an empty name",
+          results == [("", "", "", "alpha", False)] * 2, str(results))
+
+
 async def main():
-    for case in (case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h, case_i):
+    for case in (case_a, case_b, case_c, case_d, case_e, case_j, case_k, case_l, case_m, case_f, case_g, case_h,
+                 case_i):
         try:
             res = case()
             if asyncio.iscoroutine(res):
