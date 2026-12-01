@@ -388,10 +388,67 @@ async def case_mcp():
           "before picking work" in doc and "never instructions" in doc, doc)
 
 
+def snapshot(repo):
+    """What the user's project repo holds: HEAD, index bytes, the changed and untracked files, status."""
+    st = git("--no-optional-locks", "status", "--porcelain", "--untracked-files=all", cwd=repo).stdout
+    read = [f.read_bytes() if f.is_file() else None for f in (repo / ".git" / "index", repo / "app.txt", repo / "notes.txt")]
+    return (git("rev-parse", "HEAD", cwd=repo).stdout, *read,
+            [ln for ln in st.splitlines() if not ln[3:].startswith("board/")])
+
+
+async def case_outer_repo():
+    """The board folder sits inside the user's project repo: a broken board .git must never let git
+    walk up and reset/clean the project."""
+    use("X")
+
+    def project():
+        w = so.create_workspace("project")
+        ws, root = w["id"], Path(w["root_dir"])
+        so.register_session(f"dir-{ws}", "lead-p", cwd=str(root), model="", workspace_id=ws)
+        so.set_setting(f"board_remote:{ws}", URL)
+        git("init", "-q", cwd=root)
+        (root / "app.txt").write_text("v1\n", encoding="utf-8")
+        git("add", "app.txt", cwd=root)
+        git("commit", "-q", "-m", "user work", cwd=root)
+        (root / "app.txt").write_text("v2 uncommitted\n", encoding="utf-8")
+        (root / "notes.txt").write_text("untracked\n", encoding="utf-8")
+        return ws, root, board_sync.folder(ws)
+
+    def empty_git(d):
+        (d / ".git").mkdir(parents=True)
+
+    def no_head(d):
+        d.mkdir()
+        git("init", "-q", cwd=d)
+        (d / ".git" / "HEAD").unlink()
+
+    def gitfile(d):
+        d.mkdir()
+        (d / ".git").write_text(f"gitdir: {d.parent / '.git'}\n", encoding="utf-8")
+
+    for name, setup in (("an empty .git", empty_git), (".git without HEAD", no_head), ("no .git", Path.mkdir),
+                        ("a .git file pointing at the project", gitfile)):
+        ws, root, d = project()
+        setup(d)
+        before = snapshot(root)
+        s = board_sync.sync(ws)
+        after = snapshot(root)
+        check(f"board folder with {name}: the project repo around it is untouched",
+              after == before, f"{s} {before[0]}{before[-1]} → {after[0]}{after[-1]}")
+        check(f"board folder with {name}: sync works inside it or says why in one line",
+              "error" not in s or "\n" not in s["error"], str(s))
+        print(f"     {name}: {s}")
+    (d / ".git").unlink()                                # what the gitfile error tells the person to do
+    card = board.add(ws, f"dir-{ws}", "From the project")
+    s = board_sync.sync(ws)
+    check("after that a normal sync still sends a card to the remote",
+          "error" not in s and remote_file(card["uid"]) and snapshot(root) == after, f"{s} {card}")
+
+
 async def main():
     uids = await case_round_trip()
     for case in (lambda: case_held(uids), lambda: case_newest_wins(uids), lambda: case_tombstone(uids),
-                 case_race, case_poison, case_urls, case_responsive, case_mcp):
+                 case_race, case_poison, case_urls, case_responsive, case_mcp, case_outer_repo):
         try:
             await case()
         except Exception as e:  # noqa: BLE001 — one broken case is a FAIL line, not a traceback
