@@ -265,16 +265,17 @@ async def case_e():
     import httpx
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
                                  base_url="http://test") as c:
+        n = len(team._rows("SELECT id FROM board_cards"))
         r = await c.post("/api/board", json={"workspace_id": WS, "owner_id": "dir-2", "title": "From the UI"})
-        made = r.json()
-        check("e) POST /api/board creates a todo card from the user",
-              r.status_code == 201 and made.get("source") == "user" and made.get("status") == "todo", r.text)
+        check("e) POST /api/board is gone (the user no longer adds cards) and makes no card",
+              r.status_code in (404, 405) and len(team._rows("SELECT id FROM board_cards")) == n, r.text)
+        made = board.add(WS, "dir-2", "From the UI")
         r = await c.get("/api/board", params={"workspace_id": WS, "owner_id": "dir-2"})
         cards = r.json()["cards"]
         check("e) GET lists that owner's cards only, with open counts",
               {x["owner_id"] for x in cards} == {"dir-2"}
               and [x["title"] for x in cards] == ["From the UI", "Peer's work"]
-              and r.json()["open"].get("dir-2") == len(cards), r.text[:300])
+              and r.json()["open"].get("dir-2") == len(cards) and "proposed" not in r.json(), r.text[:300])
         r = await c.post(f"/api/board/{made['id']}", json={"workspace_id": WS, "status": "in_progress",
                                                            "title": "Renamed", "body": "more"})
         check("e) POST /api/board/<id> updates it",
@@ -289,8 +290,6 @@ async def case_e():
         check("e) workspace B cannot change or delete it",
               r1.status_code == 404 and r2.status_code == 404 and card(made["id"])["status"] == "in_progress",
               f"{r1.status_code} {r2.status_code}")
-        r = await c.post("/api/board", json={"workspace_id": WS_B, "owner_id": "dir-2", "title": "x"})
-        check("e) workspace B cannot add to an agent of workspace A", r.status_code == 400, r.text)
         r = await c.delete(f"/api/board/{made['id']}", params={"workspace_id": WS})
         check("e) DELETE /api/board/<id> removes it", r.status_code == 200 and card(made["id"]) is None, r.text)
 
@@ -305,189 +304,73 @@ async def case_f():
 
 
 def case_g():
-    c = board.propose(WS, "dir-1", "Try idea P", "why", url="https://example.com/post")
-    check("g) propose makes a proposed card from the planner with the url",
-          (c.get("status"), c.get("source"), c.get("url"), c.get("decision")) == ("proposed", "planner",
-                                                                                 "https://example.com/post", ""),
-          str(c))
-    n = len(team._rows("SELECT id FROM board_cards"))
-    bad = board.propose(WS, "dir-1", "Evil", url="javascript:alert(1)")
-    check("g) a javascript: url is refused and makes no card",
-          bad.get("error") and len(team._rows("SELECT id FROM board_cards")) == n, str(bad))
-
+    """Proposals were removed (2026-12): waiting ones become dropped cards, their settings table goes."""
     old = sqlite3.connect(TMP / "old.db")
     old.executescript("""CREATE TABLE board_cards (id INTEGER PRIMARY KEY AUTOINCREMENT,
         workspace_id TEXT NOT NULL DEFAULT 'default', owner_id TEXT NOT NULL, title TEXT NOT NULL,
         body TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'todo',
         source TEXT NOT NULL DEFAULT 'user', subtask_id TEXT NOT NULL DEFAULT '',
-        note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-        INSERT INTO board_cards (owner_id, title, created_at, updated_at) VALUES ('d', 'kept', 't', 't');""")
+        note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        url TEXT NOT NULL DEFAULT '', decision TEXT NOT NULL DEFAULT '', decision_reason TEXT NOT NULL DEFAULT '');
+        CREATE TABLE planners (owner_id TEXT PRIMARY KEY, brief TEXT);
+        INSERT INTO board_cards (owner_id, title, created_at, updated_at) VALUES ('d', 'kept', 't', 't');
+        INSERT INTO board_cards (owner_id, title, status, source, url, created_at, updated_at)
+            VALUES ('d', 'idea', 'proposed', 'agent', 'https://example.com', 't', 't');""")
     board.migrate(old)
+    first = old.execute("SELECT * FROM board_cards ORDER BY id").fetchall()
     board.migrate(old)
-    cols = {r[1] for r in old.execute("PRAGMA table_info(board_cards)")}
-    rows = old.execute("SELECT title, url, decision, decision_reason FROM board_cards").fetchall()
+    second = old.execute("SELECT * FROM board_cards ORDER BY id").fetchall()
+    tables = {r[0] for r in old.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    rows = old.execute("SELECT title, status, note FROM board_cards ORDER BY id").fetchall()
     old.close()
-    check("g) an old-shape table gains url/decision/decision_reason and keeps its rows",
-          {"url", "decision", "decision_reason"} <= cols and rows == [("kept", "", "", "")], f"{cols} {rows}")
+    check("g) migrate: a proposed card becomes dropped with a note, others stay, planners is dropped",
+          rows == [("kept", "todo", ""), ("idea", "dropped", "proposal, planner removed")]
+          and "planners" not in tables, f"{rows} {tables}")
+    check("g) migrate twice changes nothing", first == second, f"{first} / {second}")
 
 
-def case_h():
-    a = board.propose(WS, "dir-1", "Approve me")
-    res = board.decide(WS, a["id"], True, "worth  a try")
-    check("h) approve → todo, approved, reason stored and in the note",
-          (res.get("status"), res.get("decision"), res.get("decision_reason")) == ("todo", "approved", "worth a try")
-          and "approved" in res["note"] and "worth a try" in res["note"], str(res))
-    r = board.propose(WS, "dir-1", "Reject me")
-    res = board.decide(WS, r["id"], False, "out of scope")
-    check("h) reject → dropped, rejected, reason stored",
-          (res.get("status"), res.get("decision"), res.get("decision_reason")) == ("dropped", "rejected", "out of scope")
-          and "rejected" in res["note"], str(res))
-    again = board.decide(WS, a["id"], False)
-    check("h) deciding a card that is not proposed is refused",
-          again.get("error") and card(a["id"])["status"] == "todo", str(again))
+async def case_h():
+    """A migrated proposal, even one the user had rejected, moves back to todo (HTTP and agent)."""
+    import httpx
+    cols = {r["name"] for r in team._rows("PRAGMA table_info(board_cards)")}
+    if "decision" not in cols:     # a database made before proposals were removed still has it
+        team._exec("ALTER TABLE board_cards ADD COLUMN decision TEXT NOT NULL DEFAULT ''")
+    now = so._now()
+    ids = [team._exec("INSERT INTO board_cards (workspace_id, owner_id, title, status, source, decision, "
+                      "created_at, updated_at) VALUES (?, 'dir-1', ?, ?, 'agent', ?, ?, ?)",
+                      (WS, t, st, d, now, now))
+           for t, st, d in (("Old idea", "proposed", ""), ("Rejected idea", "dropped", "rejected"))]
+    so.init_db()
+    so.init_db()
+    c = card(ids[0])
+    check("h) init_db drops a waiting proposal with the note",
+          (c["status"], c["note"]) == ("dropped", "proposal, planner removed"), str(dict(c)))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
+                                 base_url="http://test") as cl:
+        r = await cl.post(f"/api/board/{ids[0]}", json={"workspace_id": WS, "status": "todo"})
+        r2 = await cl.post(f"/api/board/{ids[0]}", json={"workspace_id": WS, "status": "proposed"})
+    check("h) the user moves a migrated card back to todo; 'proposed' is no longer a status",
+          r.status_code == 200 and r.json()["status"] == "todo" and r2.status_code == 400, f"{r.text} {r2.text}")
+    m = await signal_mcp.board_update(from_role="lead", card_id=ids[1], status="todo")
+    check("h) the owner agent may move a card the user once rejected back to todo",
+          not m.startswith("⛔") and card(ids[1])["status"] == "todo", m)
+    res = await spawn(ids[1])
+    check("h) spawn_subagent(card_id=<that card>) is allowed", not str(res).startswith("⛔"), str(res))
+    await drain()
 
 
 async def case_i():
-    import httpx
-    p = board.propose(WS, "dir-1", "Wait for me")
-    plain = await add("lead", "Plain card")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
-                                 base_url="http://test") as c:
-        r1 = await c.post(f"/api/board/{p['id']}", json={"workspace_id": WS, "status": "todo"})
-        r2 = await c.post(f"/api/board/{plain}", json={"workspace_id": WS, "status": "proposed"})
-        r3 = await c.post(f"/api/board/{p['id']}", json={"workspace_id": WS, "title": "Renamed idea"})
-    check("i) HTTP cannot move a proposed card or set a card to proposed; the title still edits",
-          (r1.status_code, r2.status_code, r3.status_code) == (400, 400, 200)
-          and card(p["id"])["status"] == "proposed" and card(plain)["status"] == "todo"
-          and card(p["id"])["title"] == "Renamed idea", f"{r1.text} {r2.text} {r3.text}")
-    m1 = await signal_mcp.board_update(from_role="lead", card_id=p["id"], status="todo")
-    m2 = await signal_mcp.board_update(from_role="lead", card_id=plain, status="proposed")
-    check("i) board_update cannot move a proposed card or set a card to proposed",
-          all(m.startswith("⛔") and "only the user approves or rejects a proposal" in m for m in (m1, m2))
-          and card(p["id"])["status"] == "proposed" and card(plain)["status"] == "todo", f"{m1} / {m2}")
-    rows = json.loads(await signal_mcp.board_list(from_role="lead", status="proposed"))
-    check("i) board_list shows a proposal with url and decision fields",
-          rows and {"url", "decision", "decision_reason"} <= set(rows[0]) and rows[0]["status"] == "proposed",
-          str(rows)[:200])
-    n = len(team._rows("SELECT id FROM subtasks"))
-    res = await spawn(p["id"])
-    check("i) spawn_subagent(card_id=<proposal>) is refused and creates no task",
-          str(res).startswith("⛔") and len(team._rows("SELECT id FROM subtasks")) == n
-          and card(p["id"])["subtask_id"] == "", str(res))
-
-
-async def case_j():
-    import httpx
-    so.register_session("dir-b", "lead-b", cwd=str(REPO), model="", workspace_id=WS_B)
-    team._exec("DELETE FROM board_cards WHERE status = 'proposed'")    # start the counts from zero
-    p1 = board.propose(WS, "dir-1", "One")
-    board.propose(WS, "dir-1", "Two")
-    board.propose(WS_B, "dir-b", "Three")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
-                                 base_url="http://test") as c:
-        before = (await c.get("/api/board", params={"workspace_id": WS})).json()["proposed"]
-        everywhere = (await c.get("/api/board/proposed")).json()
-        check("j) proposal counts per owner and per workspace",
-              before == {"dir-1": 2} and everywhere == {WS: 2, WS_B: 1}, f"{before} {everywhere}")
-        r = await c.post(f"/api/board/{p1['id']}/decide", json={"workspace_id": WS_B, "approve": True})
-        check("j) workspace B cannot decide a card of workspace A",
-              r.status_code == 404 and card(p1["id"])["status"] == "proposed", r.text)
-        r = await c.post(f"/api/board/{p1['id']}/decide", json={"workspace_id": WS})
-        check("j) decide needs approve true or false", r.status_code == 400
-              and card(p1["id"])["status"] == "proposed", r.text)
-        r = await c.post(f"/api/board/{p1['id']}/decide", json={"workspace_id": WS, "approve": True,
-                                                                "reason": "go"})
-        after = (await c.get("/api/board", params={"workspace_id": WS})).json()["proposed"]
-        everywhere = (await c.get("/api/board/proposed")).json()
-        check("j) HTTP decide approves it; counts drop to 1",
-              r.status_code == 200 and r.json()["status"] == "todo" and r.json()["decision_reason"] == "go"
-              and after == {"dir-1": 1} and everywhere == {WS: 1, WS_B: 1}, f"{r.text} {after} {everywhere}")
-
-
-async def case_k():
-    import httpx
-    r = board.propose(WS, "dir-1", "Rejected idea", "why")
-    board.decide(WS, r["id"], False, "no")
-    m = await signal_mcp.board_update(from_role="lead", card_id=r["id"], status="todo")
-    check("k) board_update cannot revive a proposal the user rejected",
-          m.startswith("⛔") and "user rejected" in m
-          and (card(r["id"])["status"], card(r["id"])["decision"]) == ("dropped", "rejected"), m)
-    p = board.propose(WS, "dir-1", "Pending idea", "orig body")
-    m1 = await signal_mcp.board_update(from_role="lead", card_id=p["id"], title="Hijacked")
-    m2 = await signal_mcp.board_update(from_role="lead", card_id=p["id"], body="new body")
-    check("k) board_update cannot rewrite a proposed card's title or body",
-          all(x.startswith("⛔") and "only the user approves or rejects a proposal" in x for x in (m1, m2))
-          and (card(p["id"])["title"], card(p["id"])["body"]) == ("Pending idea", "orig body"), f"{m1} / {m2}")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
-                                 base_url="http://test") as c:
-        h1 = await c.post(f"/api/board/{r['id']}", json={"workspace_id": WS, "status": "todo"})
-        h2 = await c.post(f"/api/board/{p['id']}", json={"workspace_id": WS, "title": "User title",
-                                                         "body": "user body"})
-    check("k) HTTP still moves a rejected card back and edits a proposed card",
-          (h1.status_code, h2.status_code) == (200, 200) and card(r["id"])["status"] == "todo"
-          and (card(p["id"])["title"], card(p["id"])["body"], card(p["id"])["status"])
-          == ("User title", "user body", "proposed"), f"{h1.text} {h2.text}")
-    m = await signal_mcp.board_update(from_role="lead", card_id=r["id"], status="in_progress")
-    check("k) once the user brought it back, its agent can work on it",
-          not m.startswith("⛔") and card(r["id"])["status"] == "in_progress", m)
-    d = await add("lead", "Dropped plain")
-    await signal_mcp.board_update(from_role="lead", card_id=d, status="dropped")
-    m = await signal_mcp.board_update(from_role="lead", card_id=d, status="todo")
-    check("k) an ordinary dropped card still moves back to todo by its agent",
-          not m.startswith("⛔") and card(d)["status"] == "todo", m)
-
-
-async def case_l():
-    import httpx
-    async def missing(**_):
-        return "⛔ signal_mcp has no board_decide tool"
-    decide = getattr(signal_mcp, "board_decide", missing)
-    a = board.propose(WS, "dir-1", "Agent approves")
-    m = await decide(from_role="lead", card_id=a["id"], approve=True, reason="user said  go")
-    c = card(a["id"])
-    check("l) board_decide approves the caller's own proposal, note says via agent",
-          not m.startswith("⛔") and (c["status"], c["decision"], c["decision_reason"]) == ("todo", "approved", "user said go")
-          and "via agent" in c["note"] and "user said go" in c["note"], f"{m} {dict(c)}")
-    r = board.propose(WS, "dir-1", "Agent rejects")
-    m = await decide(from_role="lead", card_id=r["id"], approve=False, reason="out of scope")
-    c = card(r["id"])
-    check("l) board_decide rejects: dropped, rejected, note says via agent",
-          not m.startswith("⛔") and (c["status"], c["decision"]) == ("dropped", "rejected")
-          and c["note"] == "rejected via agent: out of scope", f"{m} {dict(c)}")
-    h = board.propose(WS, "dir-1", "Dashboard decides")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
-                                 base_url="http://test") as cl:
-        resp = await cl.post(f"/api/board/{h['id']}/decide", json={"workspace_id": WS, "approve": True,
-                                                                  "reason": "users ask"})
-    check("l) the dashboard route keeps today's note wording",
-          resp.status_code == 200 and card(h["id"])["note"] == "approved: users ask", resp.text)
-    t = await add("lead", "Plain todo")
-    d = await add("lead", "Plain done")
-    await signal_mcp.board_update(from_role="lead", card_id=d, status="done")
-    for cid in (t, d, r["id"]):
-        before = dict(card(cid))
-        m = await decide(from_role="lead", card_id=cid, approve=True, reason="x")
-        check(f"l) board_decide refuses a {before['status']} card and leaves it unchanged",
-              m.startswith("⛔") and dict(card(cid)) == before, m)
-    so.register_session("dir-3", "peer-3", cwd=str(REPO), model="", workspace_id=WS)
-    o = board.propose(WS, "dir-3", "Peer's idea")
-    before = dict(card(o["id"]))
-    m = await decide(from_role="lead", card_id=o["id"], approve=True)
-    check("l) board_decide refuses another agent's proposal", m.startswith("⛔") and dict(card(o["id"])) == before, m)
-    so.register_session("ver-x", "ver-x-verify", cwd=str(REPO), model="", workspace_id=WS)
-    team._set_team("ver-x", "dir-1", "verifier")
-    s = board.propose(WS, "dir-1", "Team must not decide")
-    m1 = await decide(from_role="sub-x-feature", card_id=s["id"], approve=True)
-    m2 = await decide(from_role="ver-x-verify", card_id=s["id"], approve=False)
-    check("l) sub-agent and verifier sessions are refused",
-          all("have no board" in x for x in (m1, m2)) and card(s["id"])["status"] == "proposed", f"{m1} / {m2}")
-    m = await signal_mcp.board_update(from_role="lead", card_id=r["id"], status="todo")
-    check("l) after a rejection via the agent, board_update still cannot revive it",
-          m.startswith("⛔") and card(r["id"])["status"] == "dropped", m)
+    names = {t.name for t in await signal_mcp.mcp.list_tools()}
+    mine = sorted(n for n in names if n.startswith("board_") or "brief" in n)
+    check("i) the board MCP tools are add, list and update only", mine == ["board_add", "board_list", "board_update"],
+          str(mine))
+    routes = sorted((r.path, sorted(r.methods)) for r in board.routes(None, None, None))
+    check("i) the board HTTP routes are list (GET) and one card (POST, DELETE) only",
+          routes == [("/api/board", ["GET", "HEAD"]), ("/api/board/{cid:int}", ["DELETE", "POST"])], str(routes))
 
 
 async def main():
-    for case in (case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h, case_i, case_j, case_k, case_l):
+    for case in (case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h, case_i):
         try:
             res = case()
             if asyncio.iscoroutine(res):

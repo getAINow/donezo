@@ -811,7 +811,6 @@
   /* ── Board: backlog của một agent. Cột + card mượn kiểu của bảng Team. ─── */
   #tab-board { flex: 1; min-height: 0; overflow: auto; width: 100%; padding: 20px; }
   #tab-board[hidden] { display: none; }
-  #bd-add textarea { min-height: 44px; }
   .tb-dot.todo, .tb-dot.dropped { background: var(--gray); } .tb-dot.done { background: var(--green); }
   .tb-head button { margin-left: auto; font-size: 11px; padding: 2px 8px; }
   .bd-card { text-align: left; color: var(--text); padding: 9px 11px; }
@@ -829,15 +828,6 @@
   #bd-m-msg:empty { display: none; }
   .bd-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
   .st-card.s-dropped { opacity: .75; }
-  #bd-cols.bd-five { grid-template-columns: repeat(5, minmax(180px, 1fr)); }
-  .tb-dot.proposed { background: var(--amber-ink); }
-  .bd-link { color: var(--accent); }
-  #bd-planner { margin-bottom: 14px; }
-  .pl-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .pl-row .hint { margin: 0; }
-  .pl-switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-  #bd-planner .pl-switch input { width: auto; }
-  #bd-planner #pl-every { width: 64px; }
 
   /* Khung + form dùng chung của các tab dạng trang (Team). */
   .page-form { display: grid; gap: 8px; padding: 12px 15px; }
@@ -1495,7 +1485,7 @@
         <button id="tab-btn-agents" class="tab active" role="tab" onclick="switchTab('agents')">Agents</button>
         <button id="tab-btn-board" class="tab" role="tab" onclick="switchTab('board')"
           title="Each agent's backlog: work it holds, and where its sub-agents are with it">
-          Board<span id="board-proposed" class="tab-count" hidden title="Proposals waiting for your decision"></span></button>
+          Board</button>
         <button id="tab-btn-team" class="tab" role="tab" onclick="switchTab('team')"
           title="Sub-agents your directors delegated to, their verification, and the team's rules">
           Team<span id="team-live" class="tab-count" hidden></span></button>
@@ -1643,39 +1633,8 @@
         <div class="team-head">
           <label for="bd-agent" class="hint">Board of</label>
           <select id="bd-agent" class="mini" onchange="boardPick(this.value)" title="Whose board to show"></select>
-        </div>
-        <!-- Planner của agent đang chọn (planner.py): plannerLoad() nạp, plannerSave()/plannerScout() ghi. -->
-        <form id="bd-planner" class="panel page-form" onsubmit="plannerSave(event)" aria-label="Planner" hidden>
-          <div class="pl-row">
-            <label class="pl-switch"><input type="checkbox" id="pl-on" role="switch" onchange="plannerSave()">
-              <b>Planner</b> <span id="pl-state" class="hint">Off</span></label>
-            <label class="hint" for="pl-every">every</label>
-            <input id="pl-every" class="mini" type="number" min="1" max="90" step="1" oninput="plannerTyped()"
-              aria-label="Run every N days" title="Days between two scheduled runs (1–90)">
-            <span class="hint">days</span>
-            <span id="pl-next" class="hint"></span>
-          </div>
-          <textarea id="pl-brief" maxlength="4000" oninput="plannerTyped()" aria-label="Product brief"
-            placeholder="Product brief. The agent writes it when you switch the planner on. You can edit it."></textarea>
-          <div class="pl-row">
-            <button class="primary" type="submit" title="Save the brief and the interval">Save</button>
-            <button id="pl-scout" class="secondary" type="button" onclick="plannerScout()"
-              title="Start one planner run now">Scout now</button>
-            <button id="pl-ask" class="secondary" type="button" onclick="plannerAsk()"
-              title="Ask the agent to write or update the brief">Ask the agent to write it</button>
-            <span id="pl-last" class="hint"></span>
-          </div>
-          <span class="hint">The agent writes this brief and you can edit it. Parts of it go into web searches, so keep private things out. The planner only sees this brief and your card titles. It can search the web and file proposals; it cannot read your files or act.</span>
-          <span id="pl-msg" class="hint"></span>
-        </form>
-        <form id="bd-add" class="panel page-form" onsubmit="boardAdd(event)" aria-label="Add a card">
-          <div class="two">
-            <input id="bd-title" maxlength="200" placeholder="New card for To do" aria-label="Card title" required>
-            <button class="primary" type="submit" title="Add this card to To do"><svg class="ic sm"><use href="#i-plus"/></svg> Add card</button>
-          </div>
-          <textarea id="bd-body" placeholder="Details (optional)" aria-label="Card details"></textarea>
           <span id="bd-msg" class="hint"></span>
-        </form>
+        </div>
         <div id="bd-empty" class="tb-empty" hidden></div>
         <div id="bd-cols" class="team-board"></div>
       </div>
@@ -1862,7 +1821,7 @@
 </div>
 
 <!-- Card của Board: cột chỉ có số + tiêu đề, mọi thứ còn lại ở đây. Bấm nền đóng: chữ đang gõ là của chính card. -->
-<div id="bd-modal" class="modal-overlay" hidden onclick="if (event.target === this && !bdEdit && !bdDecide) boardClose()">
+<div id="bd-modal" class="modal-overlay" hidden onclick="if (event.target === this && !bdEdit) boardClose()">
   <div class="modal form-card na bd-m" role="dialog" aria-modal="true" aria-labelledby="bd-m-title">
     <div id="bd-m"></div>
     <div id="bd-m-msg" class="form-msg"></div>

@@ -346,15 +346,6 @@ if 'id="pal-btn"' not in HTML or 'onclick="palOpen()"' not in HTML:
 check("Ctrl+K opens the palette from anywhere, even a terminal", gaps,
       "xterm swallows keys, so the pane has to catch Ctrl+K before it and hand it to the shell")
 
-# 15b · homeInbox() có hàng {ws, n} (đề xuất chờ duyệt); palItems() không xử lý thì t undefined → TypeError,
-# palette trống khi có đề xuất.
-_pi = JS[JS.index("function palItems()"):][:900]
-gaps = set()
-if "({ ws, sg, t, n }) => n" not in _pi or 'openTeam(ws, "board")' not in _pi:
-    gaps.add("palItems must give the proposals row {ws, n} its own entry that opens the Board")
-check("the palette survives a waiting proposal", gaps,
-      "a row with no sg and no t crashes palRender and leaves the list empty")
-
 # 16 · Hàng trong danh sách cửa sổ hiện cửa sổ đó qua focusNode; ghim cửa sổ đã bỏ hẳn. Regex chỉ bắt tên
 # của tính năng đó: ghim HỘI THOẠI (resume_id, biến `pinned` trong danh sách phiên) dùng chữ khác.
 gaps = set(re.findall(r'pinWindow|unpinWindow|applyPin|pinnedNid|rzw|\.pinned\b|"pinned"', JS + HTML))
@@ -445,7 +436,8 @@ if ('kg-looked_up' not in kgjs or 'id="kg-arrow-looked_up"' not in HTML or '.kg-
 check("the Knowledge tab is wired and read-only", gaps,
       "the tab button does nothing, or the read-only graph writes data")
 
-# 23 · Tab Board: backlog của một agent. Thiếu picker / một cột / ô thêm là tab mở ra mà không dùng được.
+# 23 · Tab Board: backlog của một agent. Thiếu picker / một cột là tab mở ra mà không dùng được.
+# Card do director thêm (board_add): không có ô thêm của người dùng, không có cột đề xuất.
 gaps = set()
 if not re.search(r'const TABS = \[[^\]]*"board"', JS):
     gaps.add("TABS must list board")
@@ -455,117 +447,50 @@ if '$("tab-board").hidden = name !== "board"' not in tabs or 'name === "board") 
     gaps.add("switchTab must show #tab-board and load it")
 if 'id="bd-agent"' not in HTML or 'onchange="boardPick(' not in HTML:
     gaps.add("the Board tab needs its agent picker #bd-agent")
-if 'id="bd-add"' not in HTML or 'id="bd-title"' not in HTML or 'onsubmit="boardAdd(event)"' not in HTML:
-    gaps.add("the Board tab needs the add form (#bd-add, #bd-title)")
-for col in ('["todo", "To do"]', '["in_progress", "In progress"]', '["done", "Done"]', '["dropped", "Dropped"]'):
-    if col not in JS:
-        gaps.add(f"BD_COLS must have the column {col}")
+for gone in ('id="bd-add"', 'id="bd-title"', "boardAdd", '"proposed"', "boardDecide", "HOME.proposed",
+             'id="board-proposed"', "bdTabCount", "for your decision"):
+    if gone in JS or gone in HTML:
+        gaps.add(f"{gone} must be gone: no user add form, no proposals")
+if ('const BD_COLS = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"], ["dropped", "Dropped"]];'
+        not in JS):
+    gaps.add("BD_COLS must be exactly To do, In progress, Done, Dropped")
+if "Directors add cards" not in JS[JS.index("function boardRender("):]:
+    gaps.add("the empty board must say that directors add cards")
+if 'id="bd-msg"' not in HTML:
+    gaps.add("#bd-msg must stay: boardDo shows errors there when no card dialog is open")
 if "if (boardVisible()) boardLoad()" not in JS:
     gaps.add("refresh (SSE) must reload an open Board tab")
-check("the Board tab is wired: picker, four columns, add control", gaps,
-      "the tab opens empty, a column is missing, or a card cannot be added")
+check("the Board tab is wired: picker, four columns, no add form, no proposals", gaps,
+      "the tab opens empty, a column is missing, or a removed feature is back")
 
-# 24 · Đề xuất của planner chờ NGƯỜI DÙNG: cột Proposed, Approve/Reject gọi /decide, link chỉ http(s)
-# (javascript: thành href là XSS), đếm trên nút tab và một mục trên Home.
-gaps = set()
-cards = JS[JS.index("function bdDialog("):JS.index("function boardRender(")]
-if '["proposed", "Proposed"]' not in JS or 'k !== "proposed" || hasProposed' not in JS:
-    gaps.add("BD_COLS needs a Proposed column, shown only when the agent has proposals")
-if ('boardDecideOpen(${c.id}, true)' not in cards or 'boardDecideOpen(${c.id}, false)' not in cards
-        or 'id="bd-reason"' not in cards or "/decide`" not in JS[JS.index("function boardDecideGo("):]):
-    gaps.add("a proposed card needs Approve and Reject with a reason field that calls /api/board/<id>/decide")
-link = JS[JS.index("function bdLink("):JS.index("function bdCard(")]
-if ("/^https?:$/.test(x.protocol)" not in link or 'rel="noopener noreferrer"' not in link
-        or 'target="_blank"' not in link or "bdLink(c.url)" not in cards or "href=" in cards):
-    gaps.add("the source link must come only from bdLink: http(s) only, new tab, noopener noreferrer")
-if 'id="board-proposed" class="tab-count"' not in HTML or "bdTabCount(bd.proposed)" not in JS:
-    gaps.add("the Board tab button needs a #board-proposed count kept fresh by refresh")
-if ("Object.entries(HOME.proposed)" not in JS or "openTeam('${esc(ws)}', 'board')" not in JS
-        or 'api("/api/board/proposed")' not in JS):
-    gaps.add("Home needs one item per workspace with waiting proposals that opens its Board tab")
-check("proposals wait for the user: Proposed column, Approve/Reject, safe link, counts", gaps,
-      "a proposal cannot be decided, a javascript: url becomes a link, or nobody sees it waiting")
 # 24b · Card trong cột chỉ có số + tiêu đề (card dài làm cột không đọc lướt được); bấm mở #bd-modal giữ mọi nút.
 gaps = set()
 card = JS[JS.index("function bdCard("):JS.index("function bdDialog(")]
+cards = JS[JS.index("function bdDialog("):JS.index("function boardRender(")]
 if '#${c.id}' not in card or "esc(c.title)" not in card or 'onclick="boardOpen(${c.id})"' not in card:
     gaps.add("the compact card must show #<id> and the title and open the dialog on click")
 if not card.lstrip().split("\n", 1)[1].lstrip().startswith("return `<button") or 'aria-label="Card #${c.id}' not in card:
     gaps.add("the compact card must be a button whose name has the number and title")
-for bad in ("c.body", "c.url", "c.note", "<select", "boardDecideOpen", "boardEditOpen", "boardDelete", "boardMove"):
+for bad in ("c.body", "c.note", "<select", "boardEditOpen", "boardDelete", "boardMove"):
     if bad in card:
         gaps.add(f"the compact card must not hold {bad}: it shows only the number and title")
-for need in ("#${c.id}", "esc(c.body)", "bdLink(c.url)", "esc(c.note)", "boardDecideOpen(${c.id}, true)",
-             "boardDecideOpen(${c.id}, false)", "boardMove(${c.id}", "boardEditOpen(${c.id})", "boardDelete(${c.id})"):
+for need in ("#${c.id}", "esc(c.body)", "esc(c.note)", "boardMove(${c.id}", "boardEditOpen(${c.id})",
+             "boardDelete(${c.id})"):
     if need not in cards:
         gaps.add(f"the card dialog must hold {need}")
 m = HTML[HTML.index('<div id="bd-modal"'):HTML.index("</div>", HTML.index('id="bd-m-msg"'))]
 if ('class="modal-overlay" hidden' not in m or 'role="dialog" aria-modal="true" aria-labelledby="bd-m-title"' not in m
-        or "event.target === this && !bdEdit && !bdDecide) boardClose()" not in m):
+        or "event.target === this && !bdEdit) boardClose()" not in m):
     gaps.add("#bd-modal must use the modal-overlay dialog pattern; an overlay click closes it only when no form is open")
 if ("if (cols !== bdColsHtml)" not in JS or "if (!force && html === bdMHtml) return;" not in JS
         or "nb.scrollTop = top" not in JS):
     gaps.add("a refresh that changes no card must not rewrite #bd-cols or #bd-m, and a redraw keeps the body scroll")
 if '!$("bd-modal").hidden) boardClose()' not in JS:
     gaps.add("Escape must close the card dialog")
-if "if (!force && (bdEdit || bdDecide)) return;" not in JS:
+if "if (!force && bdEdit) return;" not in JS:
     gaps.add("a live refresh must not redraw the dialog while the user types in it")
 check("Board cards show number and title; the card dialog holds the body and every action", gaps,
       "the columns are long again, or a card cannot be read or acted on")
-# 23b · Planner của agent đang chọn: panel riêng #bd-planner ngay sau .team-head của tab Board.
-gaps = set()
-bd = HTML[HTML.index('<div id="tab-board" hidden>'):HTML.index('<div id="bd-cols"')]
-if 'id="bd-planner"' not in bd or bd.index('class="team-head"') > bd.index('id="bd-planner"'):
-    gaps.add("#bd-planner must sit inside #tab-board, right after .team-head")
-for needle, what in (('id="pl-on" role="switch" onchange="plannerSave()"', "the on/off switch"),
-                     ('id="pl-brief" maxlength="4000"', "the brief"),
-                     ('id="pl-every" class="mini" type="number" min="1" max="90"', "the interval"),
-                     ('onsubmit="plannerSave(event)"', "Save"),
-                     ('id="pl-scout" class="secondary" type="button" onclick="plannerScout()"', "Scout now"),
-                     ('id="pl-ask" class="secondary" type="button" onclick="plannerAsk()"', "the ask button"),
-                     ('it cannot read your files or act.', "the hint line")):
-    if needle not in bd:
-        gaps.add(f"#bd-planner needs {what}")
-pl = bd[bd.index('id="bd-planner"'):bd.index("</form>", bd.index('id="bd-planner"'))]
-brief = re.search(r'<textarea id="pl-brief"[^>]*>', pl)
-if not brief or re.search(r"\b(readonly|disabled)\b", brief[0]):
-    gaps.add("#pl-brief must stay an editable textarea inside #bd-planner")
-if '"/api/planner/ask"' not in JS or "window.plannerAsk = plannerAsk" not in JS:
-    gaps.add("plannerAsk must POST /api/planner/ask and be on window")
-if "plannerLoad().catch(" not in JS[JS.index("async function boardLoad("):JS.index("function bdCard(")]:
-    gaps.add("boardLoad must load the planner panel")
-if '"Scouting…" : "Scout now"' not in JS:
-    gaps.add("Scout now must show a running state")
-# One ask at a time: the button is off while the agent has not answered, and from click to reply.
-plr = JS[JS.index("function plannerRender("):JS.index("async function plannerSave(")]
-if not re.search(r"function plannerRender\(\{[^}]*\basking\b", JS) or '$("pl-ask").disabled = !!asking;' not in plr \
-        or '"Asked, waiting for the agent"' not in plr:
-    gaps.add("#pl-ask must be disabled and say it is waiting while an ask is in progress")
-pa = JS[JS.index("async function plannerAsk("):JS.index("function plannerTyped(")]
-if not re.search(r'plannerAsk\(\) \{\s*\$\("pl-ask"\)\.disabled = true;', pa) or "plannerLoad()" not in pa:
-    gaps.add("plannerAsk must disable #pl-ask before the request and reload the panel after it")
-check("the Board tab has the planner panel: switch, brief, interval, Save, Scout now, ask the agent once", gaps,
-      "the planner cannot be switched on, scheduled or run from the dashboard")
-
-# 23c · A planner run (scout) is hidden from every team list: counting it as a sub-agent shows
-# "1 sub-agent" with nothing behind it. It gets its own "scouting" badge and a live #pl-last line.
-gaps = set()
-i = JS.find("CREW = {}")
-crew = JS[i:i + 500]
-if not re.search(r'if \(s\.team\.role === "scout"\) SCOUTING\[s\.team\.director\] = true;\s*else CREW\[', crew):
-    gaps.add("the refresh must count a running scout in SCOUTING, never in CREW")
-if not re.search(r"function scoutBadge\(s\) \{\s*return SCOUTING\[s\.id\][^\n]*\n[^\n]*>scouting</button>", JS) \
-        or "${scoutBadge(s)}" not in JS[JS.index("function agentCard("):JS.index("function quickBtns(")]:
-    gaps.add("the agent card must show a 'scouting' badge while its scout runs")
-if 'function scoutOpen(id) { bdOwner = id; switchTab("board"); }' not in JS:
-    gaps.add("the scouting badge must open the Board tab on that agent")
-plr = JS[JS.index("function plannerRender("):JS.index("async function plannerSave(")]
-if not re.search(r'running && last\) \$\("pl-last"\)\.innerHTML = `<span class="act-st blue"><span class="act-live">'
-                 r'</span>Scouting now</span>`\s*\+ ` · started \$\{esc\(plDay\(last\.created_at\)\)\} · \$\{props\} so far`', plr):
-    gaps.add("#pl-last must read 'Scouting now · started ... · N proposals so far' with the live dot while running")
-check("a running scout is not a sub-agent, and shows as 'scouting' on the card and the planner panel", gaps,
-      "the dashboard says '1 sub-agent' and shows nothing for the planner run")
-
 # Luật một-người-ghi ở SERVER (_WRITERS). Khoá cũ của trình duyệt đóng WS terminal giữa lượt người
 # dùng đang gõ khi thấy signal/run, và khoá tới khi bấm 🔄 — chỉ chạy khi card đang hiện trên màn hình.
 gaps = set()
