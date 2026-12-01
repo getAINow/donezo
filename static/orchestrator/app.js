@@ -546,7 +546,7 @@ function wsCardHtml(w) {
 }
 
 // Dữ liệu Home của MỌI workspace — refreshNow (shell) nạp, renderHome vẽ.
-let HOME = { sessions: [], signals: [], subtasks: [], proposed: {}, now: "" };
+let HOME = { sessions: [], signals: [], subtasks: [], now: "" };
 
 // Một danh sách cho cả hộp Needs you, badge sidebar và chữ "needs you" trên card: ba chỗ đếm
 // từ ba nguồn là sớm muộn lệch nhau.
@@ -555,7 +555,6 @@ function homeRows() {
     ...waitingApproval(HOME.signals).map((sg) => ({ ws: sg.workspace_id, sg })),
     ...HOME.subtasks.filter((t) => !t.discarded && (t.status === "failed"
       || (t.rechecking && (t.status === "fixing" || t.status === "verifying")))).map((t) => ({ ws: t.workspace_id, t })),
-    ...Object.entries(HOME.proposed).map(([ws, n]) => ({ ws, n })),
   ];
 }
 
@@ -565,10 +564,10 @@ const isToday = (iso, now) => !now || (iso || "").slice(0, 10) === now.slice(0, 
 const rowTime = (r) => r.sg ? r.sg.created_at : r.t.ended_at || r.t.updated_at;
 let INBOX_OLDER = false;   // giữ khi render lại, mất khi tải lại trang
 
-// Mặc định chỉ hôm nay + hàng proposals (không có giờ); cũ hơn nằm sau "Show older".
-function homeInbox() { return homeRows().filter((r) => r.n || isToday(rowTime(r), HOME.now)); }
+// Mặc định chỉ hôm nay; cũ hơn nằm sau "Show older".
+function homeInbox() { return homeRows().filter((r) => isToday(rowTime(r), HOME.now)); }
 function homeOlder() {
-  return homeRows().filter((r) => !r.n && !isToday(rowTime(r), HOME.now))
+  return homeRows().filter((r) => !isToday(rowTime(r), HOME.now))
     .sort((a, b) => (rowTime(b) || "").localeCompare(rowTime(a) || ""));
 }
 
@@ -581,12 +580,7 @@ window.toggleOlder = () => { INBOX_OLDER = !INBOX_OLDER; renderInbox(); };
 
 function renderInbox() {
   const items = homeInbox(), older = homeOlder();
-  const row = ({ ws, sg, t, n }) => {
-    if (n) return `<div class="inbox-item" data-proposals="${esc(ws)}">${ic("bell")}
-      <div class="inbox-txt"><div class="inbox-t">${n} proposal${n === 1 ? " waits" : "s wait"} for your decision</div>
-        <div class="inbox-d"><span class="inbox-msg">Ideas on the Board that no agent may start until you approve them</span>
-          <span class="inbox-m">· ${esc(wsLabel(ws))}</span></div></div>
-      <div class="inbox-acts"><button class="secondary" onclick="openTeam('${esc(ws)}', 'board')">Open Board</button></div></div>`;
+  const row = ({ ws, sg, t }) => {
     const meta = `<span class="inbox-m">· ${esc(wsLabel(ws))} · ${ago(sg ? sg.created_at : t.ended_at || t.updated_at)}</span>`;
     if (sg) return `<div class="inbox-item" data-sig="${sg.id}">${ic("bell")}
       <div class="inbox-txt"><div class="inbox-t">Approve a message</div>
@@ -961,10 +955,7 @@ function palFocusAgent(s) {
 }
 
 function palItems() {
-  const need = homeInbox().map(({ ws, sg, t, n }) => n
-    ? { g: "Needs you", icon: "bell", lead: "need", label: `${n} proposal${n === 1 ? " waits" : "s wait"} for your decision`,
-        sub: "Ideas on the Board that no agent may start until you approve them", side: wsLabel(ws), run: () => openTeam(ws, "board") }
-    : sg
+  const need = homeInbox().map(({ ws, sg, t }) => sg
     ? { g: "Needs you", icon: "bell", lead: "need", label: `Approve ${nameOf(sg.from_session)} → ${nameOf(sg.to_session)}`,
         sub: sg.message, side: wsLabel(ws), run: () => act(`/api/signals/${sg.id}/approve`) }
     : { g: "Needs you", icon: t.status === "failed" ? "x" : "refresh", lead: t.status === "failed" ? "fail" : "need",
@@ -1929,7 +1920,6 @@ function agentCard(s, needsYou) {
       <b title="${esc(s.name)} — double-click to rename">${esc(s.name)}</b>
       ${needsYou ? `<span class="needs-badge">needs you</span>` : ""}
       ${crewBadge(s) || (s.subtasks?.total ? `<span class="role-badge" title="Delegates work to sub-agents">director</span>` : "")}
-      ${scoutBadge(s)}
       ${meterHtml(s)}
       ${s.term_queue ? `<span class="needs-badge" title="Signals wait for the open terminal to finish its turn, then are typed in one at a time">${s.term_queue} message${s.term_queue > 1 ? "s" : ""} waiting</span>` : ""}
       <span class="spacer"></span>
@@ -3653,11 +3643,10 @@ function refreshAll() {
 async function refreshNow() {
   try {
     // Group chỉ có ở shell — pane không có màn Home nên không tốn một lượt gọi cho nó.
-    const [workspaces, health, groups, homeSessions, homeSignals, homeProposed] = await Promise.all(
+    const [workspaces, health, groups, homeSessions, homeSignals] = await Promise.all(
       [api("/api/workspaces"), api("/health"), PANE ? [] : api("/api/groups"),
        // Home của shell: không lọc workspace = mọi workspace. Chỉ trang đầu 200 signal mới nhất.
-       PANE ? [] : api("/api/sessions"), PANE ? {} : api("/api/signals?limit=200"),
-       PANE ? {} : api("/api/board/proposed").catch(() => ({}))]);
+       PANE ? [] : api("/api/sessions"), PANE ? {} : api("/api/signals?limit=200")]);
     if (!PANE) GROUPS = groups;
     if (health.daily_allow_step) DAILY_STEP = health.daily_allow_step;
     if (health.default_effort) DEFAULT_EFFORT = health.default_effort;
@@ -3681,7 +3670,7 @@ async function refreshNow() {
       const subs = await Promise.all(teamWs.map((w) =>
         api("/api/team?workspace_id=" + encodeURIComponent(w))
           .then((t) => (t.subtasks || []).map((x) => ({ ...x, workspace_id: w }))).catch(() => [])));
-      HOME = { sessions: homeSessions, signals: homeSignals.items || [], subtasks: subs.flat(), proposed: homeProposed, now: health.now || "" };
+      HOME = { sessions: homeSessions, signals: homeSignals.items || [], subtasks: subs.flat(), now: health.now || "" };
       if (health.now) teamSkew = Date.now() - new Date(health.now).getTime();
       renderWorkspaces(workspaces);
       setConn(true);
@@ -3698,24 +3687,19 @@ async function refreshNow() {
     $("hdr-ws").hidden = false;
 
     const q = wsQuery();
-    const [sessions, signals, runs, vsc, bd] = await Promise.all([
+    const [sessions, signals, runs, vsc] = await Promise.all([
       api("/api/sessions" + q),
       api("/api/signals" + pagedQuery(sigShown)),
       api("/api/runs" + pagedQuery(runsShown)),
       api("/api/editor").catch(() => []),
-      api("/api/board" + q).catch(() => ({})),
     ]);
-    bdTabCount(bd.proposed);
     editorCards = Array.isArray(vsc) ? vsc : [];
     // Phiên của đội (sub-agent, verifier, reflect) không phải agent để chat: không terminal trên
     // canvas, không chip trên thanh cửa sổ, không làm đích signal — gom vào tab Team.
     const work = sessions.filter((s) => !s.team);
-    CREW = {}; SCOUTING = {};
-    // A planner run (scout) is hidden from every team list, so it must not count as a sub-agent.
+    CREW = {};
     for (const s of sessions)
-      if (s.team && s.status === "running")
-        if (s.team.role === "scout") SCOUTING[s.team.director] = true;
-        else CREW[s.team.director] = (CREW[s.team.director] || 0) + 1;
+      if (s.team && s.status === "running") CREW[s.team.director] = (CREW[s.team.director] || 0) + 1;
     const crewN = Object.values(CREW).reduce((a, b) => a + b, 0);
     $("team-live").hidden = !crewN;
     $("team-live").textContent = crewN;
@@ -3740,7 +3724,6 @@ async function refreshNow() {
 let TEAM = null;          // /api/team của workspace này (chỉ nạp khi tab Team đang mở)
 let teamView = [];        // subtask đang hiện, theo thứ tự trên màn hình
 let CREW = {};            // director id → số phiên đội đang chạy (badge trên card, số trên tab)
-let SCOUTING = {};        // director id → true while its planner run (scout) is running
 const ST_BADGE = { queued: "b-gray", running: "b-blue", verifying: "b-blue", fixing: "b-amber",
                    passed: "b-green", failed: "b-red", cancelled: "b-gray" };
 const ST_ACTIVE = ["queued", "running", "verifying", "fixing"];
@@ -3803,13 +3786,6 @@ function crewBadge(s) {
   return n ? `<button class="crew-badge" onclick="event.stopPropagation(); inspShowTeam('${esc(s.id)}')"
     title="Sub-agents this agent delegated to are working — see them in its panel">${n} sub-agent${n > 1 ? "s" : ""}</button>` : "";
 }
-
-function scoutBadge(s) {
-  return SCOUTING[s.id] ? `<button class="crew-badge" onclick="event.stopPropagation(); scoutOpen('${esc(s.id)}')"
-    title="The planner is looking for ideas for this agent. Open its board to follow the run">scouting</button>` : "";
-}
-function scoutOpen(id) { bdOwner = id; switchTab("board"); }
-window.scoutOpen = scoutOpen;
 
 // ── Đội của director, ngay trong panel của nó ──────────────────────────────
 // Người dùng không phải mở tab Team để xem sub-agent: chọn director trên canvas (hoặc bấm badge
@@ -4361,12 +4337,11 @@ window.teamRender = teamRender;
 
 // ── Board: backlog của một agent ─────────────────────────────────────────────
 // Mỗi agent không phải phiên đội có một board. Board chỉ GIỮ việc; card gắn sub-agent tự đổi cột
-// theo việc đó (board.py). Ở đây chỉ xem, thêm, sửa, chuyển cột và xoá. Id card là số nguyên.
-// Card 'proposed' (ý của planner) chỉ NGƯỜI DÙNG duyệt hay bỏ, qua /decide — không chuyển cột tay.
-const BD_COLS = [["proposed", "Proposed"], ["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"],
-  ["dropped", "Dropped"]];
-let BOARD = { agents: [], cards: [], open: {}, proposed: {} }, bdOwner = "", bdShowDropped = false, bdEdit = 0,
-  bdSeq = 0, bdDecide = null, bdOpen = 0, bdColsHtml = "", bdMHtml = "";   // bdDecide: {id, approve} của card đang mở ô lý do; bdOpen: card trong hộp thoại
+// theo việc đó (board.py). Ở đây chỉ xem, sửa, chuyển cột và xoá; card do agent thêm (board_add).
+// Id card là số nguyên.
+const BD_COLS = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"], ["dropped", "Dropped"]];
+let BOARD = { agents: [], cards: [], open: {} }, bdOwner = "", bdShowDropped = false, bdEdit = 0,
+  bdSeq = 0, bdOpen = 0, bdColsHtml = "", bdMHtml = "";   // bdOpen: card trong hộp thoại
 const boardVisible = () => !$("tab-board").hidden;
 const bdQ = (o) => "?" + new URLSearchParams({ ...(currentWS ? { workspace_id: currentWS } : {}), ...o });
 
@@ -4374,31 +4349,15 @@ async function boardLoad() {
   const my = ++bdSeq;
   const agents = actSessions.filter((s) => !s.team);
   if (!agents.some((s) => s.id === bdOwner)) {
-    // Mặc định: agent có nhiều đề xuất chờ nhất, rồi nhiều card mở nhất, không ai có thì agent đầu tiên.
-    const { open, proposed } = await api("/api/board" + bdQ({}));
-    const score = (s) => (proposed[s.id] || 0) * 1e6 + (open[s.id] || 0);
+    // Mặc định: agent có nhiều card mở nhất, không ai có thì agent đầu tiên.
+    const { open } = await api("/api/board" + bdQ({}));
+    const score = (s) => open[s.id] || 0;
     bdOwner = agents.reduce((b, s) => (score(s) > score(b) ? s : b), agents[0] || {}).id || "";
   }
-  const r = bdOwner ? await api("/api/board" + bdQ({ owner_id: bdOwner })) : { cards: [], open: {}, proposed: {} };
+  const r = bdOwner ? await api("/api/board" + bdQ({ owner_id: bdOwner })) : { cards: [], open: {} };
   if (my !== bdSeq) return;
-  BOARD = { agents, cards: r.cards, open: r.open, proposed: r.proposed };
-  bdTabCount(r.proposed);
-  plannerLoad().catch((e) => console.error(e));
+  BOARD = { agents, cards: r.cards, open: r.open };
   boardRender();
-}
-
-function bdTabCount(proposed) {
-  const n = Object.values(proposed || {}).reduce((a, b) => a + b, 0);
-  $("board-proposed").hidden = !n;
-  $("board-proposed").textContent = n;
-}
-
-// Chỉ http(s) mới thành link; scheme khác (javascript:, data:…) không bao giờ được render ra href.
-function bdLink(u) {
-  let x;
-  try { x = new URL(u); } catch { return ""; }
-  return /^https?:$/.test(x.protocol) ? `<a class="bd-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer"
-    title="${esc(u)}">${esc(x.hostname)}</a>` : "";
 }
 
 // Cột chỉ hiện số + tiêu đề; bấm card mở hộp thoại #bd-modal chứa toàn bộ card và mọi nút.
@@ -4410,7 +4369,7 @@ function bdCard(c) {
 function bdDialog(c, who) {
   const task = c.subtask_id ? `<span class="st-chip mono" title="Linked sub-agent task">${esc(c.subtask_id)}</span>`
     + badge(esc(c.task_status || "removed"), ST_BADGE[c.task_status]) : "";
-  const by = c.source === "planner" ? "Proposed by planner" : `Added by ${c.source === "agent" ? esc(who) : "You"}`;
+  const by = c.source === "agent" ? `Added by ${esc(who)}` : c.source === "user" ? "Added by You" : "";
   const head = `<h3 id="bd-m-title"><span class="bd-num">#${c.id}</span><span class="bd-m-t">${esc(c.title)}</span>
       <span class="spacer"></span>
       <button type="button" id="bd-m-close" class="icon-btn" onclick="boardClose()" title="Close" aria-label="Close">${ic("x")}</button></h3>
@@ -4420,45 +4379,28 @@ function bdDialog(c, who) {
       <textarea id="bd-e-body" rows="8" aria-label="Card details" placeholder="Details (optional)">${esc(c.body)}</textarea>
       <div class="st-acts"><button type="button" class="primary" onclick="boardSave(${c.id})" title="Save the title and details">Save</button>
         <button type="button" class="st-sec" onclick="boardEditOpen(0)" title="Keep the card as it was">Cancel</button></div></div>`;
-  const link = c.url ? bdLink(c.url) : "";
-  const reason = c.decision && !c.note.includes(c.decision_reason || c.decision)
-    ? `${c.decision}${c.decision_reason ? `: ${c.decision_reason}` : ""}` : "";
-  const d = bdDecide && bdDecide.id === c.id ? bdDecide : null;
-  const acts = d ? `<div class="page-form" style="padding:0">
-      <input id="bd-reason" maxlength="1000" placeholder="Reason (optional)" aria-label="Reason to ${d.approve ? "approve" : "reject"}"
-        onkeydown="if (event.key === 'Enter') { event.preventDefault(); boardDecideGo(); }">
-      <div class="st-acts"><button type="button" class="${d.approve ? "attn-ok" : "danger"}" onclick="boardDecideGo()"
-          title="${d.approve ? "Approve: the card moves to To do" : "Reject: the card moves to Dropped"}">${d.approve ? "Approve" : "Reject"}</button>
-        <button type="button" class="st-sec" onclick="boardDecideOpen(0)" title="Leave the proposal waiting">Cancel</button></div></div>`
-    : `<div class="st-acts">${c.status === "proposed" ? `
-      <button type="button" id="bd-m-ok" class="attn-ok" onclick="boardDecideOpen(${c.id}, true)" title="Approve: the card moves to To do">Approve</button>
-      <button type="button" id="bd-m-no" class="secondary" onclick="boardDecideOpen(${c.id}, false)" title="Reject: the card moves to Dropped">Reject</button>` : `
+  const acts = `<div class="st-acts">
       <select id="bd-m-move" class="mini" aria-label="Move to" title="Move to another column" onchange="boardMove(${c.id}, this.value)">${
-        BD_COLS.slice(1).map(([k, l]) => `<option value="${k}"${k === c.status ? " selected" : ""}>${l}</option>`).join("")}</select>`}
+        BD_COLS.map(([k, l]) => `<option value="${k}"${k === c.status ? " selected" : ""}>${l}</option>`).join("")}</select>
       <button type="button" id="bd-m-edit" class="st-sec" onclick="boardEditOpen(${c.id})" title="Edit the title and details" aria-label="Edit">${ic("edit", "sm")}</button>
       <button type="button" id="bd-m-del" class="st-sec" onclick="boardDelete(${c.id})" title="Delete this card" aria-label="Delete">${ic("trash", "sm")}</button>
     </div>`;
   return `${head}
     ${c.body ? `<div class="bd-body">${esc(c.body)}</div>` : ""}
-    ${link ? `<div class="st-note">Source: ${link}</div>` : ""}
-    ${c.note ? `<div class="st-note" title="${c.decision ? "Your decision" : "Last automatic change"}">${esc(c.note)}</div>` : ""}
-    ${reason ? `<div class="st-note" title="Your decision">${esc(reason)}</div>` : ""}
+    ${c.note ? `<div class="st-note" title="Last automatic change">${esc(c.note)}</div>` : ""}
     ${acts}`;
 }
 
 function boardRender() {
-  const { agents, cards, open, proposed } = BOARD;
+  const { agents, cards, open } = BOARD;
   const who = agents.find((s) => s.id === bdOwner);
   $("bd-agent").innerHTML = agents.map((s) => `<option value="${esc(s.id)}"${s.id === bdOwner ? " selected" : ""}>${
-    esc(s.name)}${proposed[s.id] ? ` · ${proposed[s.id]} proposed` : ""}${open[s.id] ? ` · ${open[s.id]} open` : ""}</option>`).join("");
-  $("bd-add").hidden = !who;
+    esc(s.name)}${open[s.id] ? ` · ${open[s.id]} open` : ""}</option>`).join("");
   $("bd-empty").hidden = !!cards.length;
-  $("bd-empty").textContent = who ? `${who.name} has no cards yet. Add work here, or ask the agent to keep `
-    + "a backlog: it adds cards with board_add." : "No agents in this workspace yet.";
+  $("bd-empty").textContent = who ? `${who.name} has no cards yet. Directors add cards: ask the agent to keep `
+    + "a backlog and it adds them with board_add." : "No agents in this workspace yet.";
   $("bd-cols").hidden = !cards.length;
-  const hasProposed = cards.some((c) => c.status === "proposed");
-  $("bd-cols").classList.toggle("bd-five", hasProposed);
-  const cols = BD_COLS.filter(([k]) => k !== "proposed" || hasProposed).map(([k, label]) => {
+  const cols = BD_COLS.map(([k, label]) => {
     const list = cards.filter((c) => c.status === k);
     const fold = k === "dropped" && !bdShowDropped && list.length;
     const toggle = k === "dropped" && list.length ? `<button class="secondary" onclick="boardFold()" aria-expanded="${!fold}"
@@ -4471,12 +4413,12 @@ function boardRender() {
   if (cols !== bdColsHtml) $("bd-cols").innerHTML = bdColsHtml = cols;
   bdDraw(false);
 }
-// force: vẽ lại cả khi đang gõ (chính người dùng vừa mở/đóng ô sửa hay ô lý do).
+// force: vẽ lại cả khi đang gõ (chính người dùng vừa mở/đóng ô sửa).
 function bdDraw(force) {
   if (!bdOpen) return;
   const c = BOARD.cards.find((x) => x.id === bdOpen);
   if (!c) return boardClose();   // xoá ở nơi khác
-  if (!force && (bdEdit || bdDecide)) return;   // đang gõ trong hộp thoại: refresh không được xoá chữ
+  if (!force && bdEdit) return;   // đang gõ trong hộp thoại: refresh không được xoá chữ
   const who = BOARD.agents.find((s) => s.id === bdOwner);
   const html = bdDialog(c, who ? who.name : "agent");
   if (!force && html === bdMHtml) return;   // không đổi gì: giữ nguyên DOM (cuộn, danh sách Move to, chữ đang chọn)
@@ -4488,14 +4430,14 @@ function bdDraw(force) {
   ((f && $(f)) || $("bd-m-close")).focus();
 }
 function boardOpen(id) {
-  bdOpen = id; bdEdit = 0; bdDecide = null;
+  bdOpen = id; bdEdit = 0;
   $("bd-m-msg").textContent = "";
   $("bd-modal").hidden = false;
   bdDraw(true);
 }
 function boardClose() {
   const id = bdOpen;
-  bdOpen = bdEdit = 0; bdDecide = null;
+  bdOpen = bdEdit = 0;
   $("bd-modal").hidden = true;
   const el = document.querySelector(`#bd-cols [data-card="${id}"]`);
   if (el) el.focus();
@@ -4511,27 +4453,7 @@ async function boardDo(path, method, body) {
   } finally { await boardLoad().catch(() => {}); }
 }
 
-async function boardAdd(e) {
-  e.preventDefault();
-  const title = $("bd-title").value.trim();
-  if (!title) return showMsg("bd-msg", "A card needs a title.", false);
-  if (await boardDo("/api/board" + bdQ({}), "POST", { owner_id: bdOwner, title, body: $("bd-body").value.trim() })) {
-    $("bd-title").value = $("bd-body").value = "";
-    $("bd-msg").textContent = "";
-  }
-}
 function boardPick(id) { if (bdOpen) boardClose(); bdOwner = id; boardLoad().catch((e) => console.error(e)); }
-function boardDecideOpen(id, approve) {
-  bdDecide = id ? { id, approve } : null;
-  bdDraw(true);
-  if (id) $("bd-reason").focus();
-}
-function boardDecideGo() {
-  const { id, approve } = bdDecide;
-  const reason = $("bd-reason").value.trim();
-  boardClose();
-  boardDo(`/api/board/${id}/decide` + bdQ({}), "POST", { approve, reason });
-}
 function boardFold() { bdShowDropped = !bdShowDropped; boardRender(); }
 function boardMove(id, status) { boardDo(`/api/board/${id}` + bdQ({}), "POST", { status }); }
 function boardEditOpen(id) {
@@ -4549,99 +4471,10 @@ function boardDelete(id) {
   const c = BOARD.cards.find((x) => x.id === id);
   if (c && confirm(`Delete the card "${c.title}"?`)) { boardClose(); boardDo(`/api/board/${id}` + bdQ({}), "DELETE"); }
 }
-window.boardAdd = boardAdd; window.boardPick = boardPick; window.boardFold = boardFold;
+window.boardPick = boardPick; window.boardFold = boardFold;
 window.boardMove = boardMove; window.boardEditOpen = boardEditOpen; window.boardSave = boardSave;
-window.boardDelete = boardDelete; window.boardDecideOpen = boardDecideOpen; window.boardDecideGo = boardDecideGo;
+window.boardDelete = boardDelete;
 window.boardOpen = boardOpen; window.boardClose = boardClose;
-
-// ── Planner of the picked agent (planner.py): a scout that files proposals on this board ──────
-// Fields reload only when the agent changes or nothing is being typed (plDirty): the SSE refresh
-// reloads the board while the user writes the brief.
-let plOwner = "", plSeq = 0, plDirty = false;
-const plDay = (iso) => (iso || "").slice(0, 16).replace("T", " ");
-
-async function plannerLoad() {
-  const owner = bdOwner, my = ++plSeq;
-  $("bd-planner").hidden = !owner;
-  if (!owner) return;
-  const r = await api("/api/planner" + bdQ({ owner_id: owner }));
-  if (my !== plSeq) return;
-  if (owner !== plOwner) { plDirty = false; $("pl-msg").textContent = ""; }
-  plOwner = owner;
-  plannerRender(r);
-}
-
-function plannerRender({ settings: s, last, running, asking, now }) {
-  if (!plDirty) {
-    $("pl-on").checked = !!s.enabled;
-    $("pl-brief").value = s.brief;
-    $("pl-every").value = s.every_days;
-  }
-  $("pl-state").textContent = s.enabled ? "On" : "Off";
-  const days = s.next_run_at ? Math.round((Date.parse(s.next_run_at) - Date.parse(now)) / 864e5) : 0;
-  $("pl-next").textContent = s.enabled && s.next_run_at
-    ? `Next run ${plDay(s.next_run_at)} (in ${days} day${days === 1 ? "" : "s"})` : "";
-  $("pl-scout").disabled = running;
-  $("pl-scout").textContent = running ? "Scouting…" : "Scout now";
-  // Server refuses a second ask until the agent's turn for the first is over (planner.asking).
-  $("pl-ask").disabled = !!asking;
-  $("pl-ask").textContent = asking ? "Asked, waiting for the agent" : "Ask the agent to write it";
-  const props = last ? `${last.proposals} proposal${last.proposals === 1 ? "" : "s"}` : "";
-  if (running && last) $("pl-last").innerHTML = `<span class="act-st blue"><span class="act-live"></span>Scouting now</span>`
-    + ` · started ${esc(plDay(last.created_at))} · ${props} so far`;
-  else $("pl-last").textContent = !last ? "No run yet."
-    : `Last run ${plDay(last.created_at)} · ${last.status} · ${props}`
-      + (last.tokens ? ` · ${last.tokens} tokens` : "") + (last.status === "failed" && last.reason ? ` · ${last.reason}` : "");
-}
-
-async function plannerSave(e) {
-  if (e) e.preventDefault();
-  const body = { owner_id: plOwner, enabled: $("pl-on").checked, brief: $("pl-brief").value.trim(),
-    every_days: $("pl-every").value };
-  try {
-    const r = await api("/api/planner" + bdQ({}), "POST", body);
-    plDirty = false;
-    plannerRender(r);
-    showMsg("pl-msg", !body.enabled ? "Saved."
-      : r.settings.waiting && !r.settings.brief
-        ? "The planner is on. The agent was asked to write the brief. The first run starts when it is saved."
-        : "Saved. The planner is on.", true);
-  } catch (err) {
-    let m = String(err);
-    try { m = JSON.parse(m).error || m; } catch { /* text */ }
-    if (body.enabled && !e) $("pl-on").checked = false;     // the switch did not take
-    showMsg("pl-msg", m, false);
-  }
-}
-
-async function plannerScout() {
-  $("pl-scout").disabled = true;
-  try {
-    const r = await api("/api/planner/scout" + bdQ({}), "POST", { owner_id: plOwner });
-    if (r.waiting) showMsg("pl-msg", "The agent was asked to write the brief. The run starts when it is saved.", true);
-    else $("pl-msg").textContent = "";
-  } catch (err) {
-    let m = String(err);
-    try { m = JSON.parse(m).error || m; } catch { /* text */ }
-    showMsg("pl-msg", m, false);
-  }
-  await plannerLoad().catch(() => {});
-}
-async function plannerAsk() {
-  $("pl-ask").disabled = true;       // a fast double click sends one request
-  try {
-    await api("/api/planner/ask" + bdQ({}), "POST", { owner_id: plOwner });
-    showMsg("pl-msg", "The agent was asked to write the brief.", true);
-  } catch (err) {
-    let m = String(err);
-    try { m = JSON.parse(m).error || m; } catch { /* text */ }
-    showMsg("pl-msg", m, false);
-  }
-  await plannerLoad().catch(() => {});
-}
-function plannerTyped() { plDirty = true; }
-window.plannerSave = plannerSave; window.plannerScout = plannerScout; window.plannerTyped = plannerTyped;
-window.plannerAsk = plannerAsk;
 
 // ── Live updates (SSE) ───────────────────────────────────────────────────────
 
