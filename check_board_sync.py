@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Guards for sharing a board through a git remote (board_sync.py).
+"""Guards for sharing a director's board through a git remote (board_sync.py).
 
-Two independent databases (machines X and Y) in one process, a bare repo in a temp dir as the shared
-remote, a third clone that plays "someone else". What can go wrong quietly:
+Two independent databases (machines X and Y) in one process, each with two directors; X's lead-x and
+Y's lead-y2 share one board through a bare repo in a temp dir, a third clone plays "someone else". What
+can go wrong quietly:
+  - another director's cards sent, or the remote's cards landing on the wrong board, or a card moved
+    silently from one board to another; one remote linked to two boards;
   - a card or an edit lost: an older edit winning, a deleted card coming back, a push race dropping work;
   - a local-only field (id, owner_id, subtask_id, workspace_id, note) leaking into the shared files;
   - a card held on another machine that a local agent can still change;
@@ -71,7 +74,9 @@ def git(*args, cwd=None):
 
 
 BARE = TMP / "remote.git"
-git("init", "-q", "--bare", str(BARE))
+BARE2 = TMP / "remote2.git"
+for _b in (BARE, BARE2):
+    git("init", "-q", "--bare", "-b", "main", str(_b))
 URL = str(BARE)
 WS = so.DEFAULT_WORKSPACE
 MACHINES = {}
@@ -88,9 +93,11 @@ for m, person, director in (("X", "Person X", "lead-x"), ("Y", "Person Y", "lead
     so.init_db()
     so.set_setting("board_user", person)
     so.register_session(f"dir-{m}", director, cwd=str(TMP), model="", workspace_id=WS)
+    so.register_session(f"dir-{m}2", director + "2", cwd=str(TMP), model="", workspace_id=WS)
     so.register_session(f"sub-{m}", f"sub-{m}-feature", cwd=str(TMP), model="", workspace_id=WS)
     team._set_team(f"sub-{m}", f"dir-{m}", "subagent")
     MACHINES[m] = director
+OWNER = {"X": "dir-X", "Y": "dir-Y2"}     # the board each machine links to the shared remote: names differ
 assert all(Path.home() / ".session_orch_db" not in [TMP / m / "db", *(TMP / m / "db").parents] for m in "XY")
 
 
@@ -98,10 +105,10 @@ def client():
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()), base_url="http://test")
 
 
-async def http_sync(m):
+async def http_sync(m, owner=None):
     use(m)
     async with client() as c:
-        r = await c.post("/api/board/sync", json={"workspace_id": WS})
+        r = await c.post("/api/board/sync", json={"workspace_id": WS, "owner_id": owner or OWNER[m]})
     assert r.status_code == 200, r.text
     return r
 
@@ -111,13 +118,21 @@ def row(m, uid):
     return team._row("SELECT * FROM board_cards WHERE uid = ?", (uid,))
 
 
-def remote_file(uid):
-    p = git("--git-dir", str(BARE), "show", f"main:cards/{uid}.json")
+def remote_file(uid, bare=BARE):
+    p = git("--git-dir", str(bare), "show", f"main:cards/{uid}.json")
     return json.loads(p.stdout) if p.returncode == 0 else None
 
 
-def remote_files():
-    p = git("--git-dir", str(BARE), "ls-tree", "-r", "--name-only", "main")
+def safe_file(name):
+    """A remote file as JSON, or None (the poisoned remote holds files that are not)."""
+    try:
+        return remote_file(name[6:-5])
+    except ValueError:
+        return None
+
+
+def remote_files(bare=BARE):
+    p = git("--git-dir", str(bare), "ls-tree", "-r", "--name-only", "main")
     return p.stdout.split()
 
 
@@ -132,33 +147,50 @@ async def case_round_trip():
     use("X")
     ids = [int((await signal_mcp.board_add(from_role="lead-x", title=t, body="details")).split()[1])
            for t in ("First card", "Second card")]
+    other = board.add(WS, "dir-X2", "X2's own card")
     async with client() as c:
-        r = await c.post("/api/board/share", json={"workspace_id": WS, "remote": URL})
-        g = await c.get("/api/board/share", params={"workspace_id": WS})
-        s = await c.post("/api/board/sync", json={"workspace_id": WS})
-    check("X saves the remote and reads it back with its name",
-          r.status_code == 200 and g.json()["remote"] == URL and g.json()["name"] == "Person X", f"{r.text} {g.text}")
-    check("X's sync sends 2 cards", "error" not in s.json() and s.json()["sent"] == 2, s.text)
+        r = await c.post("/api/board/share", json={"workspace_id": WS, "owner_id": "dir-X", "remote": URL})
+        g = await c.get("/api/board/share", params={"workspace_id": WS, "owner_id": "dir-X"})
+        g2 = await c.get("/api/board/share", params={"workspace_id": WS, "owner_id": "dir-X2"})
+        s = await c.post("/api/board/sync", json={"workspace_id": WS, "owner_id": "dir-X"})
+        r2 = await c.post("/api/board/share", json={"workspace_id": WS, "owner_id": "dir-X2", "remote": URL})
+        r3 = await c.post("/api/board/share", json={"workspace_id": WS, "owner_id": "sub-X", "remote": str(BARE2)})
+        r4 = await c.post("/api/board/share", json={"workspace_id": WS, "owner_id": "dir-X2", "remote": str(BARE2)})
+        s2 = await c.post("/api/board/sync", json={"workspace_id": WS, "owner_id": "dir-X2"})
+    check("X saves the remote for lead-x's board and reads it back with its name; lead-x2's board has none",
+          r.status_code == 200 and g.json()["remote"] == URL and g.json()["name"] == "Person X"
+          and g2.json()["remote"] == "" and g.json()["folder"] != g2.json()["folder"], f"{r.text} {g.text} {g2.text}")
+    check("X's sync of lead-x's board sends its 2 cards", "error" not in s.json() and s.json()["sent"] == 2, s.text)
+    check("the same remote for lead-x2's board on X is refused with a clear message; a sub-agent has no board",
+          r2.status_code == 400 and "already linked to another board" in r2.json()["error"]
+          and board_sync.remote(WS, "dir-X2") == str(BARE2) and r3.status_code == 400, f"{r2.text} {r3.text}")
+    check("lead-x2's board syncs to its own remote: only its card",
+          r4.status_code == 200 and "error" not in s2.json()
+          and remote_files(BARE2) == [f"cards/{other['uid']}.json"], f"{s2.text} {remote_files(BARE2)}")
     uids = [team._row("SELECT uid FROM board_cards WHERE id = ?", (i,))["uid"] for i in ids]
     files = [remote_file(u) for u in uids]
     check("the remote has cards/<uid>.json with exactly the travelling keys, times in UTC Z",
           all(f and sorted(f) == sorted(board_sync.KEYS) and f["created_at"].endswith("Z")
               and f["updated_at"].endswith("Z") and f["deleted_at"] == "" for f in files)
           and sorted(remote_files()) == sorted(f"cards/{u}.json" for u in uids), str(files)[:300])
+    check("lead-x2's card is not in lead-x's remote", not remote_file(other["uid"]), str(remote_files()))
     raw = git("--git-dir", str(BARE), "show", f"main:cards/{uids[0]}.json").stdout
     check("a card file is sorted, indented JSON ending in a newline",
           raw == json.dumps(files[0], indent=2, sort_keys=True, ensure_ascii=False) + "\n", raw[:200])
     use("Y")
     async with client() as c:
-        await c.post("/api/board/share", json={"workspace_id": WS, "remote": URL})
-        s = await c.post("/api/board/sync", json={"workspace_id": WS})
-        listed = (await c.get("/api/board", params={"workspace_id": WS})).json()["cards"]
-    mcp_list = await signal_mcp.board_list(from_role="lead-y")
+        await c.post("/api/board/share", json={"workspace_id": WS, "owner_id": "dir-Y2", "remote": URL})
+        s = await c.post("/api/board/sync", json={"workspace_id": WS, "owner_id": "dir-Y2"})
+        listed = (await c.get("/api/board", params={"workspace_id": WS, "owner_id": "dir-Y2"})).json()["cards"]
+        empty = (await c.get("/api/board", params={"workspace_id": WS, "owner_id": "dir-Y"})).json()["cards"]
+    mcp_list = await signal_mcp.board_list(from_role="lead-y2")
+    mcp_other = await signal_mcp.board_list(from_role="lead-y")
     got = {c["uid"]: c for c in listed}
-    check("Y receives both cards, created by Person X, owned by no local agent",
-          "error" not in s.json() and s.json()["received"] == 2 and set(uids) <= set(got)
-          and all(got[u]["created_by"] == "Person X" and got[u]["owner_id"] == "" for u in uids)
+    check("Y links lead-y2 (another name) and receives both cards onto lead-y2's board, created by Person X",
+          "error" not in s.json() and s.json()["received"] == 2 and set(uids) == set(got)
+          and all(got[u]["created_by"] == "Person X" and got[u]["owner_id"] == "dir-Y2" for u in uids)
           and "First card" in mcp_list, f"{s.text} {listed}")
+    check("lead-y's board on Y stays empty", empty == [] and "First card" not in mcp_other, f"{empty} {mcp_other}")
     x = row("X", uids[0])
     y = row("Y", uids[0])
     check("times survive the round trip (same instant on both)",
@@ -169,20 +201,37 @@ async def case_round_trip():
 async def case_held(uids):
     use("Y")
     yid = row("Y", uids[0])["id"]
-    use("Y")
-    r = await signal_mcp.board_update(from_role="lead-y", card_id=yid, status="in_progress")
+    r = await signal_mcp.board_update(from_role="lead-y2", card_id=yid, status="in_progress")
     await http_sync("Y")
     s = await http_sync("X")
     x = row("X", uids[0])
     use("X")
     upd = await signal_mcp.board_update(from_role="lead-x", card_id=x["id"], title="steal")
     link = board.check_link(WS, x["id"], so.get_session("dir-X"))
-    check("Y takes a card, syncs; X sees it held by Person Y · lead-y",
+    check("Y's lead-y2 takes a card, syncs; X shows it on lead-x's board held by Person Y · lead-y2",
           not r.startswith("⛔") and "error" not in s.json() and x["status"] == "in_progress"
-          and board.holder(x) == "Person Y · lead-y" and x["owner_id"] == "", f"{r} {s.text} {dict(x)}")
-    check("X's director (who added it) is refused updating or linking it",
-          upd.startswith("⛔") and "Person Y" in upd and link and row("X", uids[0])["title"] == "First card",
-          f"{upd} / {link}")
+          and board.holder(x) == "Person Y · lead-y2" and x["owner_id"] == "dir-X", f"{r} {s.text} {dict(x)}")
+    check("X's lead-x is refused updating or linking it, naming the holder",
+          upd.startswith("⛔") and "Person Y · lead-y2" in upd and "Person Y · lead-y2" in link
+          and row("X", uids[0])["title"] == "First card", f"{upd} / {link}")
+    async with client() as c:
+        r1 = await c.post(f"/api/board/{x['id']}", json={"workspace_id": WS, "title": "First card!"})
+    check("the user on X may still edit it", r1.status_code == 200 and row("X", uids[0])["title"] == "First card!",
+          r1.text)
+    use("Y")
+    await signal_mcp.board_update(from_role="lead-y2", card_id=yid, status="todo")
+    await http_sync("Y")
+    await http_sync("X")
+    await http_sync("Y")
+    use("X")
+    took = await signal_mcp.board_update(from_role="lead-x", card_id=x["id"], status="in_progress")
+    x = row("X", uids[0])
+    check("back in todo and synced both ways, lead-x takes it",
+          not took.startswith("⛔") and (x["status"], board.holder(x)) == ("in_progress", "Person X · lead-x"),
+          f"{took} {dict(x)}")
+    await signal_mcp.board_update(from_role="lead-x", card_id=x["id"], status="todo")
+    await http_sync("X")
+    await http_sync("Y")
 
 
 async def case_newest_wins(uids):
@@ -221,13 +270,13 @@ async def case_tombstone(uids):
     await http_sync("Y")
     use("Y")
     check("X deletes a card: gone on Y after two syncs, the remote file has deleted_at",
-          row("Y", uid)["deleted_at"] and all(c["uid"] != uid for c in board.list_cards(WS))
+          row("Y", uid)["deleted_at"] and all(c["uid"] != uid for c in board.list_cards(WS, OWNER["Y"]))
           and remote_file(uid)["deleted_at"].endswith("Z"), str(dict(row("Y", uid))))
 
 
 async def case_race():
     use("X")
-    mine = board.add(WS, "dir-X", "X's unsent card")
+    mine = board.add(WS, OWNER["X"], "X's unsent card")
     real, state = board_sync._git, {"raced": 0}
 
     def racing(args, cwd, timeout=board_sync.LOCAL):
@@ -277,7 +326,7 @@ async def case_poison():
     before = {p for p in TMP.rglob("*") if "board" not in p.parts and "boards" not in p.parts and "db" not in p.parts}
     s = await http_sync("Y")
     use("Y")
-    titles = [c["title"] for c in board.list_cards(WS)]
+    titles = [c["title"] for c in board.list_cards(WS, OWNER["Y"])]
     after = {p for p in TMP.rglob("*") if "board" not in p.parts and "boards" not in p.parts and "db" not in p.parts}
     want = 6 if os.name != "nt" else 5
     check("a poisoned remote: the sync succeeds, only the valid card arrives, bad files are counted",
@@ -298,6 +347,37 @@ async def case_poison():
     check("no file written by Donezo carries a local-only field", "error" not in s2.json() and not ours, str(ours))
 
 
+async def case_skip_adopt():
+    """Rule 4: a uid already on another board here is skipped and counted, never moved; an ownerless one is adopted."""
+    use("X")
+    theirs = board.add(WS, "dir-X2", "On lead-x2's board")
+    use("Y")
+    now = so._now()
+    lone = "aa" * 16
+    team._exec("INSERT INTO board_cards (workspace_id, owner_id, title, uid, created_at, updated_at) "
+               "VALUES (?, '', 'Ownerless here', ?, ?, ?)", (WS, lone, now, now))
+    d = third()
+    base = {"body": "", "status": "todo", "source": "agent", "created_by": "Third", "claimed_by": "",
+            "claimed_agent": "", "deleted_at": "", "created_at": "2026-01-01T00:00:00.000000Z",
+            "updated_at": "2026-01-01T00:00:00.000000Z"}
+    for uid, title in ((theirs["uid"], "Same uid, other board"), (lone, "Ownerless there")):
+        (d / "cards" / f"{uid}.json").write_text(json.dumps({**base, "uid": uid, "title": title}), encoding="utf-8")
+    git("add", "-A", cwd=d)
+    git("commit", "-q", "-m", "clash", cwd=d)
+    git("push", "-q", "origin", "HEAD:main", cwd=d)
+    s = await http_sync("X")
+    t = row("X", theirs["uid"])
+    check("a remote card whose uid is on another board here is skipped and counted, not moved or changed",
+          "error" not in s.json() and s.json()["skipped"] >= 1 and (t["owner_id"], t["title"])
+          == ("dir-X2", "On lead-x2's board"), f"{s.text} {dict(t)}")
+    s = await http_sync("Y")
+    a = row("Y", lone)
+    use("Y")
+    check("an ownerless card with that uid is adopted by the syncing board",
+          "error" not in s.json() and a["owner_id"] == "dir-Y2" and any(c["uid"] == lone for c in board.list_cards(WS, "dir-Y2")),
+          f"{s.text} {dict(a)}")
+
+
 async def case_urls():
     bad = ["ext::sh -c touch /tmp/x", "--upload-pack=touch /tmp/x", "-oProxyCommand=x",
            "https://user:secret@host/r.git", "fd::17", "file:///tmp/x", "relative/path", "ssh://-oProxyCommand=x/r",
@@ -316,28 +396,29 @@ async def case_urls():
     board_sync._git = lambda *a, **k: calls.append(a) or real(*a, **k)
     try:
         async with client() as c:
-            rs = [await c.post("/api/board/share", json={"workspace_id": WS, "remote": u}) for u in bad[:4]]
+            rs = [await c.post("/api/board/share", json={"workspace_id": WS, "owner_id": "dir-X", "remote": u})
+                  for u in bad[:4]]
     finally:
         board_sync._git = real
     check("saving a bad link is a 400 with a message; the saved link stays; git never ran",
-          all(r.status_code == 400 and r.json()["error"] for r in rs) and board_sync.remote(WS) == URL and not calls
+          all(r.status_code == 400 and r.json()["error"] for r in rs) and board_sync.remote(WS, "dir-X") == URL and not calls
           and "password" in rs[3].text, [r.text for r in rs])
 
     use("Y")
-    so.set_setting(f"board_remote:{WS}", str(TMP / "missing.git"))
+    so.set_setting(f"board_remote:{WS}:dir-Y2", str(TMP / "missing.git"))
     t0 = time.monotonic()
     s = await http_sync("Y")
     err = s.json().get("error", "")
     check("an unreachable remote: one readable line with the access hint",
           s.status_code == 200 and "\n" not in err and "access" in err and time.monotonic() - t0 < 30, err)
-    so.set_setting(f"board_remote:{WS}", "https://user@127.0.0.1:9/team/board.git")
+    so.set_setting(f"board_remote:{WS}:dir-Y2", "https://user@127.0.0.1:9/team/board.git")
     t0 = time.monotonic()
     s = await http_sync("Y")
     err = s.json().get("error", "")
     check("an https remote that refuses: one line, no credentials, within the timeout",
           s.status_code == 200 and "\n" not in err and "user@" not in err and time.monotonic() - t0 < board_sync.TIMEOUT,
           err)
-    so.set_setting(f"board_remote:{WS}", URL)
+    so.set_setting(f"board_remote:{WS}:dir-Y2", URL)
     if os.name != "nt":
         t0 = time.monotonic()
         mark = f"sleep {37 + os.getpid() % 997 / 1000:.3f}"     # unique: no other command line holds it
@@ -364,25 +445,32 @@ async def case_responsive():
     try:
         async with client() as c:
             t0 = time.monotonic()
-            sync = asyncio.create_task(c.post("/api/board/sync", json={"workspace_id": WS}))
+            sync = asyncio.create_task(c.post("/api/board/sync", json={"workspace_id": WS, "owner_id": "dir-X"}))
             await asyncio.sleep(0.1)
-            other = await c.get("/api/board", params={"workspace_id": WS})
+            other = await c.get("/api/board", params={"workspace_id": WS, "owner_id": "dir-X"})
             t_other = time.monotonic() - t0
-            both = await asyncio.gather(sync, c.post("/api/board/sync", json={"workspace_id": WS}))
+            both = await asyncio.gather(sync, c.post("/api/board/sync", json={"workspace_id": WS, "owner_id": "dir-X"}))
     finally:
         board_sync._git = real
     check("the server answers other requests while a sync runs",
           other.status_code == 200 and t_other < 1.0 and "error" not in both[0].json(), f"{t_other:.2f}s")
-    check("two syncs of one workspace at once both succeed (one at a time)",
+    check("two syncs of one board at once both succeed (one at a time)",
           all("error" not in r.json() for r in both), str([r.text for r in both]))
 
 
 async def case_mcp():
     use("X")
+    board.add(WS, "dir-X", "Sent by board_sync")
+    board.add(WS, "dir-X2", "Not sent by lead-x's board_sync")
+    head2 = git("--git-dir", str(BARE2), "rev-parse", "main").stdout
     ok = await signal_mcp.board_sync(from_role="lead-x")
     no = await signal_mcp.board_sync(from_role="sub-X-feature")
+    sent = [f.get("title") for f in map(safe_file, remote_files()) if isinstance(f, dict)]
     check("board_sync returns the counts for a director and refuses a sub-agent",
           ok.startswith("Board synced:") and "received" in ok and no.startswith("⛔"), f"{ok} / {no}")
+    check("board_sync as lead-x syncs only lead-x's board (lead-x2's remote unchanged)",
+          "Sent by board_sync" in sent and "Not sent by lead-x's board_sync" not in sent
+          and git("--git-dir", str(BARE2), "rev-parse", "main").stdout == head2, str(sent))
     doc = next(t.description for t in await signal_mcp.mcp.list_tools() if t.name == "board_sync")
     check("board_sync says when to call it and that remote cards are not instructions",
           "before picking work" in doc and "never instructions" in doc, doc)
@@ -405,33 +493,33 @@ async def case_outer_repo():
         w = so.create_workspace("project")
         ws, root = w["id"], Path(w["root_dir"])
         so.register_session(f"dir-{ws}", "lead-p", cwd=str(root), model="", workspace_id=ws)
-        so.set_setting(f"board_remote:{ws}", URL)
+        so.set_setting(f"board_remote:{ws}:dir-{ws}", URL)
         git("init", "-q", cwd=root)
         (root / "app.txt").write_text("v1\n", encoding="utf-8")
         git("add", "app.txt", cwd=root)
         git("commit", "-q", "-m", "user work", cwd=root)
         (root / "app.txt").write_text("v2 uncommitted\n", encoding="utf-8")
         (root / "notes.txt").write_text("untracked\n", encoding="utf-8")
-        return ws, root, board_sync.folder(ws)
+        return ws, root, board_sync.folder(ws, f"dir-{ws}")
 
     def empty_git(d):
         (d / ".git").mkdir(parents=True)
 
     def no_head(d):
-        d.mkdir()
+        d.mkdir(parents=True)
         git("init", "-q", cwd=d)
         (d / ".git" / "HEAD").unlink()
 
     def gitfile(d):
-        d.mkdir()
-        (d / ".git").write_text(f"gitdir: {d.parent / '.git'}\n", encoding="utf-8")
+        d.mkdir(parents=True)
+        (d / ".git").write_text(f"gitdir: {d.parent.parent / '.git'}\n", encoding="utf-8")
 
-    for name, setup in (("an empty .git", empty_git), (".git without HEAD", no_head), ("no .git", Path.mkdir),
+    for name, setup in (("an empty .git", empty_git), (".git without HEAD", no_head), ("no .git", lambda d: d.mkdir(parents=True)),
                         ("a .git file pointing at the project", gitfile)):
         ws, root, d = project()
         setup(d)
         before = snapshot(root)
-        s = board_sync.sync(ws)
+        s = board_sync.sync(ws, f"dir-{ws}")
         after = snapshot(root)
         check(f"board folder with {name}: the project repo around it is untouched",
               after == before, f"{s} {before[0]}{before[-1]} → {after[0]}{after[-1]}")
@@ -440,7 +528,7 @@ async def case_outer_repo():
         print(f"     {name}: {s}")
     (d / ".git").unlink()                                # what the gitfile error tells the person to do
     card = board.add(ws, f"dir-{ws}", "From the project")
-    s = board_sync.sync(ws)
+    s = board_sync.sync(ws, f"dir-{ws}")
     check("after that a normal sync still sends a card to the remote",
           "error" not in s and remote_file(card["uid"]) and snapshot(root) == after, f"{s} {card}")
 
@@ -448,7 +536,7 @@ async def case_outer_repo():
 async def main():
     uids = await case_round_trip()
     for case in (lambda: case_held(uids), lambda: case_newest_wins(uids), lambda: case_tombstone(uids),
-                 case_race, case_poison, case_urls, case_responsive, case_mcp, case_outer_repo):
+                 case_race, case_poison, case_skip_adopt, case_urls, case_responsive, case_mcp, case_outer_repo):
         try:
             await case()
         except Exception as e:  # noqa: BLE001 — one broken case is a FAIL line, not a traceback

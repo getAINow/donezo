@@ -4336,10 +4336,10 @@ function teamDecide(i, approve) {
 window.teamDecide = teamDecide;
 window.teamRender = teamRender;
 
-// ── Board: backlog chung của workspace ───────────────────────────────────────
-// Mọi director trong workspace dùng chung một board. Board chỉ GIỮ việc; card gắn sub-agent tự đổi cột
-// theo việc đó (board.py). Ở đây chỉ xem, sửa, chuyển cột và xoá; card do agent thêm (board_add).
-// Id card là số nguyên. Picker chỉ là bộ lọc theo owner_id ("" = mọi agent).
+// ── Board: backlog của một director ──────────────────────────────────────────
+// Mỗi director (không phải phiên đội) có một board; picker chọn board nào. Board chỉ GIỮ việc; card gắn
+// sub-agent tự đổi cột theo việc đó (board.py). Ở đây chỉ xem, sửa, chuyển cột và xoá; card do agent thêm
+// (board_add). Id card là số nguyên. Share/Sync áp dụng cho board đang chọn.
 const BD_COLS = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"], ["dropped", "Dropped"]];
 let BOARD = { agents: [], cards: [], open: {} }, bdOwner = "", bdShowDropped = false, bdEdit = 0,
   bdSeq = 0, bdOpen = 0, bdColsHtml = "", bdMHtml = "";   // bdOpen: card trong hộp thoại
@@ -4349,9 +4349,14 @@ const bdQ = (o) => "?" + new URLSearchParams({ ...(currentWS ? { workspace_id: c
 async function boardLoad() {
   const my = ++bdSeq;
   const agents = actSessions.filter((s) => !s.team);
-  if (!agents.some((s) => s.id === bdOwner)) bdOwner = "";
-  const [r, share] = await Promise.all([api("/api/board" + bdQ(bdOwner ? { owner_id: bdOwner } : {})),
-    api("/api/board/share" + bdQ({}))]);
+  if (!agents.some((s) => s.id === bdOwner)) {
+    // Mặc định: agent có nhiều card mở nhất, không ai có thì agent đầu tiên.
+    const { open } = await api("/api/board" + bdQ({}));
+    const score = (s) => open[s.id] || 0;
+    bdOwner = agents.reduce((b, s) => (score(s) > score(b) ? s : b), agents[0] || {}).id || "";
+  }
+  const [r, share] = bdOwner ? await Promise.all([api("/api/board" + bdQ({ owner_id: bdOwner })),
+    api("/api/board/share" + bdQ({ owner_id: bdOwner }))]) : [{ cards: [], open: {} }, null];
   if (my !== bdSeq) return;
   BOARD = { agents, cards: r.cards, open: r.open };
   SHARE = share;
@@ -4363,21 +4368,22 @@ async function boardLoad() {
 let SHARE = null, bdSyncing = false;
 function shareRender() {
   const has = !!(SHARE && SHARE.remote), l = SHARE && SHARE.last, st = $("bd-sync-st");
+  $("bd-share").disabled = !SHARE;
   $("bd-sync").disabled = !has || bdSyncing;
   $("bd-sync").textContent = bdSyncing ? "Syncing…" : "Sync";
   $("bd-sync").setAttribute("aria-busy", bdSyncing);
   $("bd-sync").title = has ? "Send this board's changes to the remote and get everyone else's"
-    : "Share the board first: save a git remote link";
+    : "Share this board first: save a git remote link";
   st.textContent = bdSyncing ? "Syncing…" : !l ? "" : l.error ? `Sync failed: ${l.error}`
     : `Synced ${new Date(l.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${l.received} received, ${
-      l.sent} sent${l.skipped ? ` · ${l.skipped} invalid file(s) skipped` : ""}`;
+      l.sent} sent${l.skipped ? ` · ${l.skipped} file(s) skipped` : ""}`;
   st.classList.toggle("err", !bdSyncing && !!(l && l.error));
 }
 async function boardSync() {
   bdSyncing = true;
   shareRender();
   let res;
-  try { res = await api("/api/board/sync" + bdQ({}), "POST", {}); }
+  try { res = await api("/api/board/sync" + bdQ({}), "POST", { owner_id: bdOwner }); }
   catch (e) { res = { error: String(e) }; try { res = JSON.parse(e); } catch { /* text */ } }
   bdSyncing = false;
   if (SHARE) SHARE.last = { ...res, at: new Date().toISOString() };
@@ -4385,6 +4391,8 @@ async function boardSync() {
   boardLoad().catch((e) => console.error(e));
 }
 function shareOpen() {
+  const who = BOARD.agents.find((s) => s.id === bdOwner);
+  $("sh-title-t").textContent = `Share ${who ? who.name : "this agent"}'s board`;
   $("sh-name").value = SHARE ? SHARE.name : "";
   $("sh-remote").value = SHARE ? SHARE.remote : "";
   $("sh-msg").textContent = "";
@@ -4395,7 +4403,7 @@ function shareClose() { $("sh-modal").hidden = true; $("bd-share").focus(); }
 async function shareSave() {
   const remote = $("sh-remote").value.trim();
   // The link is shown without credentials: unchanged, it is not sent back (a token in it stays).
-  const body = { name: $("sh-name").value, ...(SHARE && remote === SHARE.remote ? {} : { remote }) };
+  const body = { owner_id: bdOwner, name: $("sh-name").value, ...(SHARE && remote === SHARE.remote ? {} : { remote }) };
   try { SHARE = await api("/api/board/share" + bdQ({}), "POST", body); }
   catch (e) {
     let m = String(e);
@@ -4408,11 +4416,10 @@ async function shareSave() {
 window.boardSync = boardSync; window.shareOpen = shareOpen; window.shareClose = shareClose;
 window.shareSave = shareSave;
 
-// Ai giữ card (in_progress: "người · agent") hoặc agent local đã thêm/nhận nó.
+// Ai giữ card (in_progress: "người · agent"), hoặc người khác đã viết nó (card đến qua Sync).
 function bdWho(c) {
   if (c.status === "in_progress") return [c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ");
-  const a = BOARD.agents.find((s) => s.id === c.owner_id);
-  return a ? a.name : c.created_by;   // no local agent: a card from someone else shows who wrote it
+  return c.created_by && c.created_by !== (SHARE && SHARE.name) ? c.created_by : "";
 }
 // Cột chỉ hiện số + tiêu đề (+ ai giữ); bấm card mở hộp thoại #bd-modal chứa toàn bộ card và mọi nút.
 function bdCard(c) {
@@ -4451,11 +4458,11 @@ function bdDialog(c) {
 function boardRender() {
   const { agents, cards, open } = BOARD;
   const who = agents.find((s) => s.id === bdOwner);
-  $("bd-agent").innerHTML = `<option value="">All agents</option>` + agents.map((s) => `<option value="${esc(s.id)}"${
+  $("bd-agent").innerHTML = agents.map((s) => `<option value="${esc(s.id)}"${
     s.id === bdOwner ? " selected" : ""}>${esc(s.name)}${open[s.id] ? ` · ${open[s.id]} open` : ""}</option>`).join("");
   $("bd-empty").hidden = !!cards.length;
   $("bd-empty").textContent = !agents.length ? "No agents in this workspace yet."
-    : `${who ? `${who.name} has` : "This workspace has"} no cards yet. Directors add cards: ask an agent to keep `
+    : `${who ? who.name : "This agent"} has no cards yet. Directors add cards: ask the agent to keep `
     + "a backlog and it adds them with board_add.";
   $("bd-cols").hidden = !cards.length;
   const cols = BD_COLS.map(([k, label]) => {
@@ -4510,7 +4517,13 @@ async function boardDo(path, method, body) {
   } finally { await boardLoad().catch(() => {}); }
 }
 
-function boardPick(id) { if (bdOpen) boardClose(); bdOwner = id; boardLoad().catch((e) => console.error(e)); }
+function boardPick(id) {
+  if (bdOpen) boardClose();
+  bdOwner = id;
+  SHARE = null;   // the last board's link must not show, or be saved, under this one
+  shareRender();
+  boardLoad().catch((e) => console.error(e));
+}
 function boardFold() { bdShowDropped = !bdShowDropped; boardRender(); }
 function boardMove(id, status) { boardDo(`/api/board/${id}` + bdQ({}), "POST", { status }); }
 function boardEditOpen(id) {

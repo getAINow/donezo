@@ -1628,18 +1628,18 @@
       </div>
     </div>
 
-    <!-- Board: backlog chung của workspace (director dùng, không phải phiên đội). Chỉ GIỮ việc — sub-agent làm.
+    <!-- Board: backlog của một director (không phải phiên đội). Chỉ GIỮ việc — sub-agent làm.
          Cột do boardRender() dựng. -->
     <div id="tab-board" hidden>
       <div class="team-wrap">
         <div class="team-head">
-          <label for="bd-agent" class="hint">Agent</label>
-          <select id="bd-agent" class="mini" onchange="boardPick(this.value)" title="Show the cards of one agent, or all"></select>
+          <label for="bd-agent" class="hint">Board of</label>
+          <select id="bd-agent" class="mini" onchange="boardPick(this.value)" title="Whose board to show"></select>
           <span id="bd-msg" class="hint"></span>
           <span class="spacer"></span>
           <span id="bd-sync-st" class="hint" role="status" aria-live="polite"></span>
           <button type="button" id="bd-share" class="secondary" onclick="shareOpen()" aria-haspopup="dialog"
-            title="Share this board with other people through a git remote">Share</button>
+            title="Share this agent's board with other people through a git remote" disabled>Share</button>
           <button type="button" id="bd-sync" class="secondary" onclick="boardSync()" disabled>Sync</button>
         </div>
         <div id="bd-empty" class="tb-empty" hidden></div>
@@ -1839,7 +1839,7 @@
 <div id="sh-modal" class="modal-overlay" hidden>
   <form class="modal form-card na sg" role="dialog" aria-modal="true" aria-labelledby="sh-title"
     onsubmit="event.preventDefault(); shareSave()">
-    <h3 id="sh-title">Share this board
+    <h3 id="sh-title"><span id="sh-title-t">Share this board</span>
       <span class="spacer"></span>
       <button type="button" class="icon-btn" onclick="shareClose()" title="Close" aria-label="Close">
         <svg class="ic"><use href="#i-x"/></svg></button></h3>
@@ -1848,8 +1848,9 @@
     <label for="sh-remote">Git remote link</label>
     <input id="sh-remote" placeholder="https://github.com/team/board.git" autocomplete="off" spellcheck="false"
       aria-describedby="sh-note">
-    <p id="sh-note" class="hint">Everything on this board is sent to that remote. Use an empty repository, and
-      the same link on every computer; git on this computer must already have access to it.</p>
+    <p id="sh-note" class="hint">Everything on this board is sent to that remote. Use an empty repository, one
+      per board; on another computer link any of your agents' boards to it. Git on this computer must already have
+      access to it.</p>
     <div id="sh-msg" class="form-msg"></div>
     <div class="na-foot">
       <span class="spacer"></span>
