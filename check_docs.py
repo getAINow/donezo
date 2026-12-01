@@ -107,6 +107,9 @@ def check_url(where, url, pages):
             fail(where, f"broken anchor: {url}")
 
 
+RETIRED_LABELS = {"Scout now"}
+
+
 def main():
     if not DOCS.is_dir():
         fail("documentation", "folder is missing")
@@ -134,6 +137,9 @@ def main():
             if other != name and other not in linked:
                 fail(name, f"nav does not link to {other}")
         for label in page.labels:
+            # A removed feature's button lives on only in old changelog entries, which stay as written.
+            if name == "changelog.html" and label in RETIRED_LABELS:
+                continue
             if not label or label not in ui_source:
                 fail(name, f'class="ui" label is not in the dashboard: "{label}"')
         for found in sorted(set(NAME_RE.findall(raw[name]))):

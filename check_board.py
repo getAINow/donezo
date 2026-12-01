@@ -304,7 +304,7 @@ async def case_f():
 
 
 def case_g():
-    """The planner's removal: waiting proposals become dropped cards, the planners table goes."""
+    """Proposals were removed (2026-12): waiting ones become dropped cards, their settings table goes."""
     old = sqlite3.connect(TMP / "old.db")
     old.executescript("""CREATE TABLE board_cards (id INTEGER PRIMARY KEY AUTOINCREMENT,
         workspace_id TEXT NOT NULL DEFAULT 'default', owner_id TEXT NOT NULL, title TEXT NOT NULL,
@@ -315,7 +315,7 @@ def case_g():
         CREATE TABLE planners (owner_id TEXT PRIMARY KEY, brief TEXT);
         INSERT INTO board_cards (owner_id, title, created_at, updated_at) VALUES ('d', 'kept', 't', 't');
         INSERT INTO board_cards (owner_id, title, status, source, url, created_at, updated_at)
-            VALUES ('d', 'idea', 'proposed', 'planner', 'https://example.com', 't', 't');""")
+            VALUES ('d', 'idea', 'proposed', 'agent', 'https://example.com', 't', 't');""")
     board.migrate(old)
     first = old.execute("SELECT * FROM board_cards ORDER BY id").fetchall()
     board.migrate(old)
@@ -333,11 +333,11 @@ async def case_h():
     """A migrated proposal, even one the user had rejected, moves back to todo (HTTP and agent)."""
     import httpx
     cols = {r["name"] for r in team._rows("PRAGMA table_info(board_cards)")}
-    if "decision" not in cols:     # a database made before the planner's removal still has it
+    if "decision" not in cols:     # a database made before proposals were removed still has it
         team._exec("ALTER TABLE board_cards ADD COLUMN decision TEXT NOT NULL DEFAULT ''")
     now = so._now()
     ids = [team._exec("INSERT INTO board_cards (workspace_id, owner_id, title, status, source, decision, "
-                      "created_at, updated_at) VALUES (?, 'dir-1', ?, ?, 'planner', ?, ?, ?)",
+                      "created_at, updated_at) VALUES (?, 'dir-1', ?, ?, 'agent', ?, ?, ?)",
                       (WS, t, st, d, now, now))
            for t, st, d in (("Old idea", "proposed", ""), ("Rejected idea", "dropped", "rejected"))]
     so.init_db()
@@ -349,12 +349,8 @@ async def case_h():
                                  base_url="http://test") as cl:
         r = await cl.post(f"/api/board/{ids[0]}", json={"workspace_id": WS, "status": "todo"})
         r2 = await cl.post(f"/api/board/{ids[0]}", json={"workspace_id": WS, "status": "proposed"})
-        gone = [(await cl.get("/api/board/proposed")).status_code,
-                (await cl.post(f"/api/board/{ids[0]}/decide", json={"workspace_id": WS, "approve": True})).status_code]
     check("h) the user moves a migrated card back to todo; 'proposed' is no longer a status",
           r.status_code == 200 and r.json()["status"] == "todo" and r2.status_code == 400, f"{r.text} {r2.text}")
-    check("h) /api/board/proposed and /api/board/<id>/decide are gone",
-          all(x in (404, 405) for x in gone), str(gone))
     m = await signal_mcp.board_update(from_role="lead", card_id=ids[1], status="todo")
     check("h) the owner agent may move a card the user once rejected back to todo",
           not m.startswith("⛔") and card(ids[1])["status"] == "todo", m)
@@ -365,8 +361,12 @@ async def case_h():
 
 async def case_i():
     names = {t.name for t in await signal_mcp.mcp.list_tools()}
-    left = {"board_propose", "board_decide", "planner_brief"} & names
-    check("i) the planner's MCP tools are gone; board_add stays", not left and "board_add" in names, str(left))
+    mine = sorted(n for n in names if n.startswith("board_") or "brief" in n)
+    check("i) the board MCP tools are add, list and update only", mine == ["board_add", "board_list", "board_update"],
+          str(mine))
+    routes = sorted((r.path, sorted(r.methods)) for r in board.routes(None, None, None))
+    check("i) the board HTTP routes are list (GET) and one card (POST, DELETE) only",
+          routes == [("/api/board", ["GET", "HEAD"]), ("/api/board/{cid:int}", ["DELETE", "POST"])], str(routes))
 
 
 async def main():
