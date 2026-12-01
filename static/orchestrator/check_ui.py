@@ -463,6 +463,21 @@ if "if (boardVisible()) boardLoad()" not in JS:
 check("the Board tab is wired: picker, four columns, no add form, no proposals", gaps,
       "the tab opens empty, a column is missing, or a removed feature is back")
 
+# 23b · Một board cho cả workspace: picker chỉ là bộ lọc ("All agents" đứng đầu, mặc định), card ghi ai giữ.
+gaps = set()
+load = JS[JS.index("async function boardLoad("):JS.index("function bdWho(")]
+render = JS[JS.index("function boardRender("):JS.index("function bdDraw(")]
+if 'bdOwner = ""' not in load or 'bdQ(bdOwner ? { owner_id: bdOwner } : {})' not in load:
+    gaps.add("boardLoad must show every card of the workspace unless one agent is picked")
+if '$("bd-agent").innerHTML = `<option value="">All agents</option>` +' not in render:
+    gaps.add("the agent picker must start with All agents")
+who = JS[JS.index("function bdWho("):JS.index("function bdCard(")]
+if ('[c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ")' not in who or "c.owner_id" not in who
+        or "bdWho(c)" not in JS[JS.index("function bdCard("):JS.index("function bdDialog(")]):
+    gaps.add("a card must show its holder (person · agent) in progress, else its local agent")
+check("the Board tab shows the whole workspace; the picker filters; cards say who holds them", gaps,
+      "the board shows one agent's cards only, or a held card does not say who holds it")
+
 # 24b · Card trong cột chỉ có số + tiêu đề (card dài làm cột không đọc lướt được); bấm mở #bd-modal giữ mọi nút.
 gaps = set()
 card = JS[JS.index("function bdCard("):JS.index("function bdDialog(")]

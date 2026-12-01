@@ -4335,10 +4335,10 @@ function teamDecide(i, approve) {
 window.teamDecide = teamDecide;
 window.teamRender = teamRender;
 
-// ── Board: backlog của một agent ─────────────────────────────────────────────
-// Mỗi agent không phải phiên đội có một board. Board chỉ GIỮ việc; card gắn sub-agent tự đổi cột
+// ── Board: backlog chung của workspace ───────────────────────────────────────
+// Mọi director trong workspace dùng chung một board. Board chỉ GIỮ việc; card gắn sub-agent tự đổi cột
 // theo việc đó (board.py). Ở đây chỉ xem, sửa, chuyển cột và xoá; card do agent thêm (board_add).
-// Id card là số nguyên.
+// Id card là số nguyên. Picker chỉ là bộ lọc theo owner_id ("" = mọi agent).
 const BD_COLS = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"], ["dropped", "Dropped"]];
 let BOARD = { agents: [], cards: [], open: {} }, bdOwner = "", bdShowDropped = false, bdEdit = 0,
   bdSeq = 0, bdOpen = 0, bdColsHtml = "", bdMHtml = "";   // bdOpen: card trong hộp thoại
@@ -4348,28 +4348,32 @@ const bdQ = (o) => "?" + new URLSearchParams({ ...(currentWS ? { workspace_id: c
 async function boardLoad() {
   const my = ++bdSeq;
   const agents = actSessions.filter((s) => !s.team);
-  if (!agents.some((s) => s.id === bdOwner)) {
-    // Mặc định: agent có nhiều card mở nhất, không ai có thì agent đầu tiên.
-    const { open } = await api("/api/board" + bdQ({}));
-    const score = (s) => open[s.id] || 0;
-    bdOwner = agents.reduce((b, s) => (score(s) > score(b) ? s : b), agents[0] || {}).id || "";
-  }
-  const r = bdOwner ? await api("/api/board" + bdQ({ owner_id: bdOwner })) : { cards: [], open: {} };
+  if (!agents.some((s) => s.id === bdOwner)) bdOwner = "";
+  const r = await api("/api/board" + bdQ(bdOwner ? { owner_id: bdOwner } : {}));
   if (my !== bdSeq) return;
   BOARD = { agents, cards: r.cards, open: r.open };
   boardRender();
 }
 
-// Cột chỉ hiện số + tiêu đề; bấm card mở hộp thoại #bd-modal chứa toàn bộ card và mọi nút.
+// Ai giữ card (in_progress: "người · agent") hoặc agent local đã thêm/nhận nó.
+function bdWho(c) {
+  if (c.status === "in_progress") return [c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ");
+  const a = BOARD.agents.find((s) => s.id === c.owner_id);
+  return a ? a.name : "";
+}
+// Cột chỉ hiện số + tiêu đề (+ ai giữ); bấm card mở hộp thoại #bd-modal chứa toàn bộ card và mọi nút.
 function bdCard(c) {
   return `<button type="button" class="st-card bd-card s-${c.status}" data-card="${c.id}" onclick="boardOpen(${c.id})"
-    aria-label="Card #${c.id}: ${esc(c.title)}"><span class="st-title"><span class="bd-num">#${c.id}</span> ${esc(c.title)}</span></button>`;
+    aria-label="Card #${c.id}: ${esc(c.title)}"><span class="st-title"><span class="bd-num">#${c.id}</span> ${esc(c.title)}</span>${
+    bdWho(c) ? `<span class="st-who bd-who">${esc(bdWho(c))}</span>` : ""}</button>`;
 }
 
-function bdDialog(c, who) {
+function bdDialog(c) {
   const task = c.subtask_id ? `<span class="st-chip mono" title="Linked sub-agent task">${esc(c.subtask_id)}</span>`
     + badge(esc(c.task_status || "removed"), ST_BADGE[c.task_status]) : "";
-  const by = c.source === "agent" ? `Added by ${esc(who)}` : c.source === "user" ? "Added by You" : "";
+  const who = bdWho(c), held = c.status === "in_progress" && who ? ` · Held by ${esc(who)}` : "";
+  const by = (c.source === "agent" ? `Added by ${esc(c.created_by || "an agent")}` : c.source === "user" ? "Added by You" : "")
+    + held;
   const head = `<h3 id="bd-m-title"><span class="bd-num">#${c.id}</span><span class="bd-m-t">${esc(c.title)}</span>
       <span class="spacer"></span>
       <button type="button" id="bd-m-close" class="icon-btn" onclick="boardClose()" title="Close" aria-label="Close">${ic("x")}</button></h3>
@@ -4394,11 +4398,12 @@ function bdDialog(c, who) {
 function boardRender() {
   const { agents, cards, open } = BOARD;
   const who = agents.find((s) => s.id === bdOwner);
-  $("bd-agent").innerHTML = agents.map((s) => `<option value="${esc(s.id)}"${s.id === bdOwner ? " selected" : ""}>${
-    esc(s.name)}${open[s.id] ? ` · ${open[s.id]} open` : ""}</option>`).join("");
+  $("bd-agent").innerHTML = `<option value="">All agents</option>` + agents.map((s) => `<option value="${esc(s.id)}"${
+    s.id === bdOwner ? " selected" : ""}>${esc(s.name)}${open[s.id] ? ` · ${open[s.id]} open` : ""}</option>`).join("");
   $("bd-empty").hidden = !!cards.length;
-  $("bd-empty").textContent = who ? `${who.name} has no cards yet. Directors add cards: ask the agent to keep `
-    + "a backlog and it adds them with board_add." : "No agents in this workspace yet.";
+  $("bd-empty").textContent = !agents.length ? "No agents in this workspace yet."
+    : `${who ? `${who.name} has` : "This workspace has"} no cards yet. Directors add cards: ask an agent to keep `
+    + "a backlog and it adds them with board_add.";
   $("bd-cols").hidden = !cards.length;
   const cols = BD_COLS.map(([k, label]) => {
     const list = cards.filter((c) => c.status === k);
@@ -4419,8 +4424,7 @@ function bdDraw(force) {
   const c = BOARD.cards.find((x) => x.id === bdOpen);
   if (!c) return boardClose();   // xoá ở nơi khác
   if (!force && bdEdit) return;   // đang gõ trong hộp thoại: refresh không được xoá chữ
-  const who = BOARD.agents.find((s) => s.id === bdOwner);
-  const html = bdDialog(c, who ? who.name : "agent");
+  const html = bdDialog(c);
   if (!force && html === bdMHtml) return;   // không đổi gì: giữ nguyên DOM (cuộn, danh sách Move to, chữ đang chọn)
   const a = document.activeElement, f = a && $("bd-m").contains(a) ? a.id : "";
   const b = $("bd-m").querySelector(".bd-body"), top = force ? 0 : b ? b.scrollTop : 0;

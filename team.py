@@ -742,7 +742,7 @@ def spawn_subagent(director_id, playbook, brief, done_when, title="", effort="",
     st_id, now = _new_id(), so._now()
     ws = director.get("workspace_id") or so.DEFAULT_WORKSPACE
     import board                        # noqa: PLC0415 — board imports team
-    if card_id and (err := board.check_link(ws, card_id, director_id)):
+    if card_id and (err := board.check_link(ws, card_id, director)):
         return {"error": err}
     effort = start_effort(ws, playbook, effort)
     model = builder_model(model, effort)
@@ -754,8 +754,8 @@ def spawn_subagent(director_id, playbook, brief, done_when, title="", effort="",
     so.publish({"type": "team", "subtask": st_id, "status": "queued",
                 "workspace_id": director.get("workspace_id")})
     if card_id:
-        board.update(ws, card_id, subtask_id=st_id)
-        board.on_subtask(get_subtask(st_id))     # → in_progress
+        board.update(ws, card_id, agent=director, status="in_progress", subtask_id=st_id)   # takes it
+        board.on_subtask(get_subtask(st_id))     # its note
     _spawn_bg(_start_subagent(st_id), st_id)
     return {"id": st_id, "status": "queued"}
 

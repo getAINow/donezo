@@ -522,42 +522,45 @@ def _board_owner(from_role: str, workspace_id: str = ""):
 
 @mcp.tool()
 async def board_list(from_role: str, status: str = "", workspace_id: str = ""):
-    """Your board: the backlog of work you hold (todo, in_progress, done, dropped), newest first.
-    Read it when asked what is next."""
+    """The workspace's board: the backlog every director here shares (todo, in_progress, done,
+    dropped), newest first. A card in in_progress is held by the agent that took it (held_by): only
+    that agent may change or link it until it leaves in_progress. Read it when asked what is next."""
     board, ws, me, err = _board_owner(from_role, workspace_id)
     if err:
         return err
     if status and status not in board.STATUSES:
         return f"⛔ status must be one of: {', '.join(board.STATUSES)}"
-    rows = [{k: c[k] for k in ("id", "title", "body", "status", "source", "subtask_id", "task_status",
-                               "note")}
-            for c in board.list_cards(ws, me["id"], status)]
-    return json.dumps(rows, ensure_ascii=False) if rows else "Your board is empty."
+    rows = [{**{k: c[k] for k in ("id", "title", "body", "status", "source", "subtask_id", "task_status",
+                                  "note")},
+             **({"held_by": board.holder(c)} if c["status"] == "in_progress" else {})}
+            for c in board.list_cards(ws, "", status)]
+    return json.dumps(rows, ensure_ascii=False) if rows else "The workspace's board is empty."
 
 
 @mcp.tool()
 async def board_add(from_role: str, title: str, body: str = "", workspace_id: str = ""):
-    """Put work the user asked for that you will not start now on your board (status todo).
-    Returns the card id; pass it as spawn_subagent(card_id=…) when you delegate it."""
+    """Put work the user asked for that you will not start now on the workspace's board (status
+    todo). Returns the card id; pass it as spawn_subagent(card_id=…) when you delegate it."""
     board, ws, me, err = _board_owner(from_role, workspace_id)
     if err:
         return err
     res = board.add(ws, me["id"], title, body, source="agent")
-    return f"⛔ {res['error']}" if res.get("error") else f"Card {res['id']} added to your board (todo)."
+    return f"⛔ {res['error']}" if res.get("error") else f"Card {res['id']} added to the workspace's board (todo)."
 
 
 @mcp.tool()
 async def board_update(from_role: str, card_id: int, status: str = "", title: str = "", body: str = "",
                        workspace_id: str = ""):
-    """Change one of your cards. Empty arguments stay as they are. status: todo | in_progress |
-    done | dropped (done and dropped are not undone by the linked sub-agent's progress)."""
+    """Change a card on the workspace's board. Empty arguments stay as they are. status: todo |
+    in_progress | done | dropped (done and dropped are not undone by the linked sub-agent's progress).
+    Moving a card to in_progress makes you its holder; a card another agent holds in in_progress is
+    refused until it leaves in_progress."""
     board, ws, me, err = _board_owner(from_role, workspace_id)
     if err:
         return err
-    res = board.update(ws, card_id, owner_id=me["id"], status=status, title=title,
-                       body=body or None)
+    res = board.update(ws, card_id, agent=me, status=status, title=title, body=body or None)
     if res.get("error"):
-        return "⛔ not one of your cards" if res["error"] == "not found" else f"⛔ {res['error']}"
+        return f"⛔ card {card_id} not found" if res["error"] == "not found" else f"⛔ {res['error']}"
     return f"Card {res['id']}: {res['status']} · {res['title']}"
 
 

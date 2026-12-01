@@ -185,8 +185,8 @@ The director is told once, and does not need to answer.</p>
 a file written elsewhere, cannot be undone. Stopping a run does not undo them.</p>
 
 <h2 id="board">The Board tab</h2>
-<p>Every agent you made (not its sub-agents) has a board: the backlog of work it holds. Pick the agent at the top;
-it opens on the one with the most open cards. Cards sit in four columns: <span class="ui">To do</span>,
+<p>Each workspace has one board: the backlog its agents share (sub-agents have none). It shows every card of the
+workspace; the <span class="ui">Agent</span> list at the top filters it to the cards one agent added or took. Cards sit in four columns: <span class="ui">To do</span>,
 <span class="ui">In progress</span>, <span class="ui">Done</span> and <span class="ui">Dropped</span> (folded until you
 click <span class="ui">Show</span>).</p>
 <p>A card in a column shows only its number and title, so the columns stay easy to scan. The number, such as
@@ -196,7 +196,10 @@ and every action. <span class="ui">Close</span>, Escape or a click outside close
 it follows changes an agent makes to the card.</p>
 <ul>
   <li>Directors add cards (<code>board_add</code>), for work you asked for that they will not start now. To put work
-    on a board, ask the agent. The open card says who added it.</li>
+    on the board, ask an agent. Every director in the workspace can read, change and start any card. The open card
+    says who added it.</li>
+  <li>A card in In progress is held: the card shows the person and agent holding it, and other agents cannot change
+    or start it until it leaves In progress. You can always edit or move any card; moving it back to To do frees it.</li>
   <li>In the open card, the list moves it to another column. The pencil edits the title and details, the bin
     deletes the card.</li>
   <li>When the director delegates a card, it shows the sub-agent's task id and status and moves by itself: to
@@ -204,7 +207,8 @@ it follows changes an agent makes to the card.</p>
     and to Done when it passes, or for code changes once the branch is merged. A card you moved to Done or Dropped
     stays there.</li>
 </ul>
-<p>The board only holds work; sub-agents still do it. Cards stay when their agent is unregistered.</p>
+<p>The board only holds work; sub-agents still do it. Cards stay when their agent is unregistered. The person's
+name on a card is the <code>board_user</code> setting, or else your Git <code>user.name</code>.</p>
 
 <h2 id="decisions">Decision log</h2>
 <p><span class="ui">Why the director chose this</span> is a list, newest first, of the decisions the director and
