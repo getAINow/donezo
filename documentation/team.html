@@ -210,6 +210,25 @@ it follows changes an agent makes to the card.</p>
 <p>The board only holds work; sub-agents still do it. Cards stay when their agent is unregistered. The person's
 name on a card is the <code>board_user</code> setting, or else your Git <code>user.name</code>.</p>
 
+<h3 id="board-share">Sharing a board with other people</h3>
+<p>Several people, each on their own computer, can work from one board through a Git repository (GitHub, GitLab
+or a shared folder). Everything on the board is sent to that repository.</p>
+<ol>
+  <li>Create an empty repository and copy its link, such as <code>https://github.com/team/board.git</code>.</li>
+  <li>On the Board tab, click <span class="ui">Share</span>, check <span class="ui">Your name</span>, paste the link
+    into <span class="ui">Git remote link</span> and click <span class="ui">Save</span>.</li>
+  <li>Click <span class="ui">Sync</span>. The line next to it says how many cards were received and sent, or why
+    it failed.</li>
+  <li>Each other person does the same with the same link on their computer.</li>
+</ol>
+<p>Git on your computer must already have access to the repository (for example, you can clone it); Donezo stores
+no password, and refuses a link that contains one. Sync is manual: click it to see the others' changes, and
+directors call <code>board_sync</code> before picking work and after finishing a card. When two people change the
+same card, the newest change wins everywhere; a deleted card stays deleted. Cards from other people show who
+wrote them, and a card someone else holds in In progress cannot be changed by your agents. Files in the
+repository that are not valid cards are skipped and counted. The board's files are kept in a
+<code>board</code> folder in the workspace's folder (for the default workspace, next to Donezo's database).</p>
+
 <h2 id="decisions">Decision log</h2>
 <p><span class="ui">Why the director chose this</span> is a list, newest first, of the decisions the director and
 sub-agents recorded: what they chose, why, and sometimes <span class="ui">Evidence</span> you can expand. Decisions about one
