@@ -2898,6 +2898,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("td-modal").hidden) teamDelegateClose();
   if (e.key === "Escape" && !$("sg-modal").hidden) sigClose();
   if (e.key === "Escape" && !$("bd-modal").hidden) boardClose();
+  if (e.key === "Escape" && !$("sh-modal").hidden) shareClose();
   if (e.key === "Escape" && !$("busy-modal").hidden) busyClose();
   if (e.key === "Escape" && !$("pb-modal").hidden) pbClose();
   if (e.key === "Escape" && !$("sm-modal").hidden) smClose();
@@ -4349,17 +4350,69 @@ async function boardLoad() {
   const my = ++bdSeq;
   const agents = actSessions.filter((s) => !s.team);
   if (!agents.some((s) => s.id === bdOwner)) bdOwner = "";
-  const r = await api("/api/board" + bdQ(bdOwner ? { owner_id: bdOwner } : {}));
+  const [r, share] = await Promise.all([api("/api/board" + bdQ(bdOwner ? { owner_id: bdOwner } : {})),
+    api("/api/board/share" + bdQ({}))]);
   if (my !== bdSeq) return;
   BOARD = { agents, cards: r.cards, open: r.open };
+  SHARE = share;
   boardRender();
+  shareRender();
 }
+
+// ── Share: board đi qua một git remote (board_sync.py). Sync bằng tay; kết quả cuối nằm ở SHARE.last.
+let SHARE = null, bdSyncing = false;
+function shareRender() {
+  const has = !!(SHARE && SHARE.remote), l = SHARE && SHARE.last, st = $("bd-sync-st");
+  $("bd-sync").disabled = !has || bdSyncing;
+  $("bd-sync").textContent = bdSyncing ? "Syncing…" : "Sync";
+  $("bd-sync").setAttribute("aria-busy", bdSyncing);
+  $("bd-sync").title = has ? "Send this board's changes to the remote and get everyone else's"
+    : "Share the board first: save a git remote link";
+  st.textContent = bdSyncing ? "Syncing…" : !l ? "" : l.error ? `Sync failed: ${l.error}`
+    : `Synced ${new Date(l.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${l.received} received, ${
+      l.sent} sent${l.skipped ? ` · ${l.skipped} invalid file(s) skipped` : ""}`;
+  st.classList.toggle("err", !bdSyncing && !!(l && l.error));
+}
+async function boardSync() {
+  bdSyncing = true;
+  shareRender();
+  let res;
+  try { res = await api("/api/board/sync" + bdQ({}), "POST", {}); }
+  catch (e) { res = { error: String(e) }; try { res = JSON.parse(e); } catch { /* text */ } }
+  bdSyncing = false;
+  if (SHARE) SHARE.last = { ...res, at: new Date().toISOString() };
+  shareRender();
+  boardLoad().catch((e) => console.error(e));
+}
+function shareOpen() {
+  $("sh-name").value = SHARE ? SHARE.name : "";
+  $("sh-remote").value = SHARE ? SHARE.remote : "";
+  $("sh-msg").textContent = "";
+  $("sh-modal").hidden = false;
+  $("sh-name").focus();
+}
+function shareClose() { $("sh-modal").hidden = true; $("bd-share").focus(); }
+async function shareSave() {
+  const remote = $("sh-remote").value.trim();
+  // The link is shown without credentials: unchanged, it is not sent back (a token in it stays).
+  const body = { name: $("sh-name").value, ...(SHARE && remote === SHARE.remote ? {} : { remote }) };
+  try { SHARE = await api("/api/board/share" + bdQ({}), "POST", body); }
+  catch (e) {
+    let m = String(e);
+    try { m = JSON.parse(m).error || m; } catch { /* text */ }
+    return showMsg("sh-msg", m, false);
+  }
+  shareClose();
+  shareRender();
+}
+window.boardSync = boardSync; window.shareOpen = shareOpen; window.shareClose = shareClose;
+window.shareSave = shareSave;
 
 // Ai giữ card (in_progress: "người · agent") hoặc agent local đã thêm/nhận nó.
 function bdWho(c) {
   if (c.status === "in_progress") return [c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ");
   const a = BOARD.agents.find((s) => s.id === c.owner_id);
-  return a ? a.name : "";
+  return a ? a.name : c.created_by;   // no local agent: a card from someone else shows who wrote it
 }
 // Cột chỉ hiện số + tiêu đề (+ ai giữ); bấm card mở hộp thoại #bd-modal chứa toàn bộ card và mọi nút.
 function bdCard(c) {

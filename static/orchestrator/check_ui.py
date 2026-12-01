@@ -478,6 +478,33 @@ if ('[c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ")' not in who or
 check("the Board tab shows the whole workspace; the picker filters; cards say who holds them", gaps,
       "the board shows one agent's cards only, or a held card does not say who holds it")
 
+# 23c · Share: board đi qua git remote. Tên + link có nhãn, Sync tắt khi chưa có link, kết quả hiện ra.
+gaps = set()
+m = HTML[HTML.index('<div id="sh-modal"'):HTML.index("</form>", HTML.index('<div id="sh-modal"'))]
+for need in ('class="modal-overlay" hidden', 'role="dialog" aria-modal="true" aria-labelledby="sh-title"',
+             '<label for="sh-name">Your name</label>', '<label for="sh-remote">Git remote link</label>',
+             'placeholder="https://github.com/team/board.git"', "Everything on this board is sent to that remote.",
+             'type="submit"', 'id="sh-msg"'):
+    if need not in m:
+        gaps.add(f"the Share dialog needs {need}")
+head = HTML[HTML.index('<div id="tab-board"'):HTML.index('id="bd-cols"')]
+for need in ('id="bd-share"', 'onclick="shareOpen()"', 'id="bd-sync"', 'onclick="boardSync()"', 'id="bd-sync-st"',
+             'role="status"'):
+    if need not in head:
+        gaps.add(f"the Board tab head needs {need}")
+sr = JS[JS.index("function shareRender("):JS.index("async function boardSync(")]
+for need in ('$("bd-sync").disabled = !has || bdSyncing', "Syncing…", "received,", "sent", "Sync failed: ${l.error}"):
+    if need not in sr:
+        gaps.add(f"shareRender must show {need}")
+if '!$("sh-modal").hidden) shareClose()' not in JS:
+    gaps.add("Escape must close the Share dialog")
+if "share" not in JS[JS.index("async function boardLoad("):JS.index("function shareRender(")]:
+    gaps.add("boardLoad must load the share settings with the cards")
+if "c.created_by" not in JS[JS.index("function bdWho("):JS.index("function bdCard(")]:
+    gaps.add("a card no local agent holds must show who wrote it (created_by)")
+check("the Board tab can be shared: name, remote link, Sync with progress and its result", gaps,
+      "the Share dialog or the Sync button is missing or not wired")
+
 # 24b · Card trong cột chỉ có số + tiêu đề (card dài làm cột không đọc lướt được); bấm mở #bd-modal giữ mọi nút.
 gaps = set()
 card = JS[JS.index("function bdCard("):JS.index("function bdDialog(")]

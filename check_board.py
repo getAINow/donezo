@@ -374,15 +374,17 @@ async def case_h():
 async def case_i():
     names = {t.name for t in await signal_mcp.mcp.list_tools()}
     mine = sorted(n for n in names if n.startswith("board_") or "brief" in n)
-    check("i) the board MCP tools are add, list and update only", mine == ["board_add", "board_list", "board_update"],
+    check("i) the board MCP tools are add, list, sync and update only",
+          mine == ["board_add", "board_list", "board_sync", "board_update"],
           str(mine))
-    docs = {t.name: t.description for t in await signal_mcp.mcp.list_tools() if t.name in mine}
+    docs = {t.name: t.description for t in await signal_mcp.mcp.list_tools() if t.name in mine and t.name != "board_sync"}
     check("i) every board tool speaks of the workspace's board; list and update explain holding",
           all("the workspace's board" in d.lower() for d in docs.values())
           and all("held" in docs[n] or "holds" in docs[n] for n in ("board_list", "board_update")), str(docs)[:300])
     routes = sorted((r.path, sorted(r.methods)) for r in board.routes(None, None, None))
-    check("i) the board HTTP routes are list (GET) and one card (POST, DELETE) only",
-          routes == [("/api/board", ["GET", "HEAD"]), ("/api/board/{cid:int}", ["DELETE", "POST"])], str(routes))
+    check("i) the board HTTP routes are list (GET), share settings, sync and one card (POST, DELETE) only",
+          routes == [("/api/board", ["GET", "HEAD"]), ("/api/board/share", ["GET", "HEAD", "POST"]),
+                     ("/api/board/sync", ["POST"]), ("/api/board/{cid:int}", ["DELETE", "POST"])], str(routes))
 
 
 async def case_j():

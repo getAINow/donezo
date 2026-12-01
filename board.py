@@ -243,5 +243,19 @@ def routes(body, reply, ws_of):
         return reply(update(ws_of(request, b), cid, status=b.get("status") or None,
                             title=b.get("title"), body=b.get("body")))
 
+    async def api_share(request):
+        import board_sync                            # noqa: PLC0415
+        if request.method == "GET":
+            return reply(await asyncio.to_thread(board_sync.settings, ws_of(request)))
+        b = await body(request)
+        return reply(await asyncio.to_thread(board_sync.save, ws_of(request, b), b.get("remote"), b.get("name")))
+
+    async def api_sync(request):
+        import board_sync                            # noqa: PLC0415
+        # A remote that fails is the sync's result (200 + error), not a bad request.
+        return JSONResponse(await board_sync.run(ws_of(request, await body(request))))
+
     return [Route("/api/board", api_list),
+            Route("/api/board/share", api_share, methods=["GET", "POST"]),
+            Route("/api/board/sync", api_sync, methods=["POST"]),
             Route("/api/board/{cid:int}", api_card, methods=["POST", "DELETE"])]
