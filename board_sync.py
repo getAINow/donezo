@@ -34,6 +34,8 @@ TRIES = 3
 _HOST = r"[A-Za-z0-9][\w.-]*"
 _SCP = re.compile(r"[\w.+-]+@" + _HOST + r":.+")
 _NETLOC = re.compile(r"(?:([^/@]*)@)?(" + _HOST + r"|\[[0-9A-Fa-f:.]+\])(?::\d+)?")
+LOCATE = ("GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR",
+          "GIT_NAMESPACE")              # inherited, these would point git at another repo's data
 ACCESS = "git on this computer must already have access to this remote"
 
 
@@ -106,8 +108,10 @@ def _kill(p):
 
 
 def _git(args, cwd, timeout=LOCAL):
-    """(returncode, output). Never prompts, never hangs: the whole process tree dies at the timeout."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
+    """(returncode, output). Never prompts, never hangs: the whole process tree dies at the timeout.
+    Bound to cwd/.git: a broken one fails instead of git walking up into the project around it."""
+    env = {**{k: v for k, v in os.environ.items() if k not in LOCATE}, "GIT_TERMINAL_PROMPT": "0",
+           "GIT_DIR": str(Path(cwd) / ".git"), "GIT_WORK_TREE": str(cwd), "GCM_INTERACTIVE": "never",
            "GIT_ALLOW_PROTOCOL": "https:ssh:file",
            "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND", "ssh") + " -o BatchMode=yes -o ConnectTimeout=20"}
     cmd = ["git", "-c", f"user.name={board.person() or 'Donezo'}", "-c", "user.email=board@donezo.invalid",
@@ -306,11 +310,13 @@ def _sync(ws, url):
         d.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         return {"error": f"cannot make the board folder: {e}"}
-    # Without its own .git, git would walk up into the project around it and reset THAT.
-    if not (d / ".git").is_dir():
-        rc, out = _git(["init", "-q"], d)
-        if rc or not (d / ".git").is_dir():
-            return {"error": _say(out, net=False)}
+    # A .git file or link would send git (even bound) into another repo: the project around it.
+    g = d / ".git"
+    if g.is_symlink() or (g.exists() and not g.is_dir()):
+        return {"error": f"{g} is not a folder: delete it and sync again"}
+    rc, out = _git(["init", "-q"], d)                    # creates .git, or repairs one git cannot use
+    if rc:
+        return {"error": _say(out, net=False)}
     received = 0
     for _ in range(TRIES):
         res, pushed = _attempt(ws, d, url)
