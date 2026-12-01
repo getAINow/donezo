@@ -47,11 +47,11 @@ PLAYBOOKS = {
     "refactor": ("implement", True),
     "investigate": ("investigate", False),
 }
-SYSTEM_PLAYBOOKS = ("verify", "reflect", "scout")
-# Runs the system starts for a director (planner.py: scout): not its sub-agents, no limit slot, no
-# message when they end, not on the Team tab.
-QUIET_KINDS = ("reflect", "scout")
-# Verifier, reflect, scout chạy đúng model này; builder chọn trong TEAM_MODELS lúc tạo — không theo
+SYSTEM_PLAYBOOKS = ("verify", "reflect")
+# Runs the system starts for a director: not its sub-agents, no limit slot, no message when they
+# end, not on the Team tab.
+QUIET_KINDS = ("reflect",)
+# Verifier, reflect chạy đúng model này; builder chọn trong TEAM_MODELS lúc tạo — không theo
 # director, không theo setting team_models:* cũ (bị bỏ qua). Không đổi model giữa chừng (mất prompt
 # cache của phiên); khó thì nâng effort.
 TEAM_MODEL = "claude-opus-5-5"
@@ -100,7 +100,7 @@ def migrate(conn):
             workspace_id TEXT NOT NULL DEFAULT 'default',
             director_id TEXT NOT NULL,                -- người giao: director, hoặc agent gửi handoff
             session_id TEXT NOT NULL DEFAULT '',      -- người làm
-            kind TEXT NOT NULL DEFAULT 'subagent',    -- subagent | handoff | reflect | scout
+            kind TEXT NOT NULL DEFAULT 'subagent',    -- subagent | handoff | reflect | scout (removed planner: hidden)
             playbook TEXT NOT NULL DEFAULT '',
             title TEXT NOT NULL DEFAULT '',
             brief TEXT NOT NULL DEFAULT '',
@@ -249,12 +249,6 @@ def _update(st_id, _from=None, **fields):
     else:
         _exec(f"UPDATE subtasks SET {cols} WHERE id = ?", (*fields.values(), st_id))
     st = get_subtask(st_id)
-    if st and st["kind"] == "scout" and st["status"] in ("passed", "failed", "cancelled"):
-        import planner                  # noqa: PLC0415 — planner imports team
-        try:
-            planner.sweep_folders()     # every ending of a scout run passes here
-        except Exception as e:  # noqa: BLE001 — cleanup must never stop the run's end
-            print(f"[planner] sweep: {e!r}", flush=True)
     if st:
         so.publish({"type": "team", "subtask": st_id, "status": st["status"],
                     "workspace_id": st["workspace_id"]})
@@ -893,9 +887,6 @@ async def _after_work(st, result):
         if touched:
             return _fail(st, "a read-only sub-agent changed files in your folder (nothing was "
                              "undone — check them): " + "; ".join(touched[:12]))
-    if st["kind"] == "scout":
-        import planner                  # noqa: PLC0415 — planner imports team
-        return planner.after_run(st, report)
     if st["kind"] == "reflect":
         ok = _row("SELECT 1 FROM skill_proposals WHERE subtask_id = ?", (st["id"],))
         if _update(st["id"], _from=("running",), report=report, run_key="",
@@ -1814,10 +1805,8 @@ def routes():
         return reply(decide_proposal(int(request.path_params["pid"]), bool(b.get("approve"))))
 
     import board                                    # noqa: PLC0415
-    import planner                                  # noqa: PLC0415
     return [
         *board.routes(body, reply, ws_of),
-        *planner.routes(body, reply, ws_of),
         Route("/api/team", api_team),
         Route("/api/knowledge", api_knowledge),
         Route("/api/team/director/{sid}", api_director),
