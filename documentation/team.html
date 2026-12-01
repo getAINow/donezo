@@ -185,8 +185,8 @@ The director is told once, and does not need to answer.</p>
 a file written elsewhere, cannot be undone. Stopping a run does not undo them.</p>
 
 <h2 id="board">The Board tab</h2>
-<p>Each workspace has one board: the backlog its agents share (sub-agents have none). It shows every card of the
-workspace; the <span class="ui">Agent</span> list at the top filters it to the cards one agent added or took. Cards sit in four columns: <span class="ui">To do</span>,
+<p>Each director has its own board: its backlog (sub-agents have none). The <span class="ui">Board of</span> list at
+the top picks whose board to show; it opens on the one with the most open cards. Cards sit in four columns: <span class="ui">To do</span>,
 <span class="ui">In progress</span>, <span class="ui">Done</span> and <span class="ui">Dropped</span> (folded until you
 click <span class="ui">Show</span>).</p>
 <p>A card in a column shows only its number and title, so the columns stay easy to scan. The number, such as
@@ -196,10 +196,11 @@ and every action. <span class="ui">Close</span>, Escape or a click outside close
 it follows changes an agent makes to the card.</p>
 <ul>
   <li>Directors add cards (<code>board_add</code>), for work you asked for that they will not start now. To put work
-    on the board, ask an agent. Every director in the workspace can read, change and start any card. The open card
+    on the board, ask an agent. A director reads, changes and starts only the cards on its own board. The open card
     says who added it.</li>
-  <li>A card in In progress is held: the card shows the person and agent holding it, and other agents cannot change
-    or start it until it leaves In progress. You can always edit or move any card; moving it back to To do frees it.</li>
+  <li>A card in In progress is held: the card shows the person and agent holding it. The director may change or
+    start it only while it holds the card itself; a card someone else took on another computer waits until it
+    leaves In progress. You can always edit or move any card; moving it back to To do frees it.</li>
   <li>In the open card, the list moves it to another column. The pencil edits the title and details, the bin
     deletes the card.</li>
   <li>When the director delegates a card, it shows the sub-agent's task id and status and moves by itself: to
@@ -212,22 +213,27 @@ name on a card is the <code>board_user</code> setting, or else your Git <code>us
 
 <h3 id="board-share">Sharing a board with other people</h3>
 <p>Several people, each on their own computer, can work from one board through a Git repository (GitHub, GitLab
-or a shared folder). Everything on the board is sent to that repository.</p>
+or a shared folder). Sharing is per board: one director's board goes to one repository, and everything on that
+board is sent to it. Other directors' boards are not.</p>
 <ol>
   <li>Create an empty repository and copy its link, such as <code>https://github.com/team/board.git</code>.</li>
-  <li>On the Board tab, click <span class="ui">Share</span>, check <span class="ui">Your name</span>, paste the link
-    into <span class="ui">Git remote link</span> and click <span class="ui">Save</span>.</li>
+  <li>On the Board tab, pick the director's board, click <span class="ui">Share</span>, check
+    <span class="ui">Your name</span>, paste the link into <span class="ui">Git remote link</span> and click
+    <span class="ui">Save</span>.</li>
   <li>Click <span class="ui">Sync</span>. The line next to it says how many cards were received and sent, or why
-    it failed.</li>
-  <li>Each other person does the same with the same link on their computer.</li>
+    it failed. Sync stays off for a board with no link.</li>
+  <li>Each other person links one of their own directors, with any name, to the same repository; its cards then
+    arrive on that director's board.</li>
 </ol>
 <p>Git on your computer must already have access to the repository (for example, you can clone it); Donezo stores
 no password, and refuses a link that contains one. Sync is manual: click it to see the others' changes, and
-directors call <code>board_sync</code> before picking work and after finishing a card. When two people change the
-same card, the newest change wins everywhere; a deleted card stays deleted. Cards from other people show who
-wrote them, and a card someone else holds in In progress cannot be changed by your agents. Files in the
-repository that are not valid cards are skipped and counted. The board's files are kept in a
-<code>board</code> folder in the workspace's folder (for the default workspace, next to Donezo's database).</p>
+directors call <code>board_sync</code> to sync their own board before picking work and after finishing a card.
+When two people change the same card, the newest change wins everywhere; a deleted card stays deleted. Cards from
+other people show who wrote them, and a card someone else holds in In progress cannot be changed by your agents.
+One repository can be linked to only one board on a computer. Files in the repository that are not valid cards,
+and cards already on another board here, are skipped and counted. Each board's files are kept in its own folder
+under a <code>board</code> folder in the workspace's folder (for the default workspace, next to Donezo's
+database).</p>
 
 <h2 id="decisions">Decision log</h2>
 <p><span class="ui">Why the director chose this</span> is a list, newest first, of the decisions the director and

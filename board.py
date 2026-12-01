@@ -1,8 +1,9 @@
-"""Board: the backlog of a workspace, shared by its directors (any agent card that is not a team session).
+"""Board: the backlog of one director (any agent card that is not a team session); owner_id is that director.
 
-A card in in_progress is HELD by the agent that took it (owner_id): other agents may not change or
-link it until it leaves in_progress; the user (HTTP routes) always may. Deleting leaves a tombstone
-(deleted_at) so the card's uid can travel to other machines later.
+A director's tools see only its own board. A card in in_progress is HELD by (claimed_by, claimed_agent):
+the person and agent that took it, maybe on another computer (board_sync.py). The director may change or
+link it only while the claim is its own; the user (HTTP routes) always may. Deleting leaves a tombstone
+(deleted_at) so the card's uid can travel to other machines.
 
 The board only HOLDS work. Work is done by the director's sub-agents (team.spawn_subagent); a card
 linked to one follows that task's status automatically (on_subtask, called from team._update).
@@ -26,7 +27,7 @@ def migrate(conn):
         CREATE TABLE IF NOT EXISTS board_cards (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             workspace_id TEXT NOT NULL DEFAULT 'default',
-            owner_id TEXT NOT NULL,                   -- local agent that added or last took it ('' = none)
+            owner_id TEXT NOT NULL,                   -- the director whose board it is ('' = none yet)
             title TEXT NOT NULL,
             body TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'todo',      -- one of STATUSES
@@ -86,16 +87,15 @@ def get(ws, card_id):
                      (int(card_id), ws))
 
 
-def list_cards(ws, owner_id="", status=""):
-    """The workspace's live cards, newest first, each with the linked task's live status (task_status,
-    '' if none). owner_id set = only that agent's cards (a filter, nothing more)."""
+def list_cards(ws, owner_id, status=""):
+    """One director's live cards, newest first, each with the linked task's live status (task_status,
+    '' if none). No director = no board (ownerless cards are on none)."""
+    if not owner_id:
+        return []
     q = ("SELECT c.*, COALESCE(s.status, '') task_status FROM board_cards c "
          "LEFT JOIN subtasks s ON s.id = c.subtask_id AND c.subtask_id != '' "
-         "WHERE c.workspace_id = ? AND c.deleted_at = ''")
-    args = [ws]
-    if owner_id:
-        q += " AND c.owner_id = ?"
-        args.append(owner_id)
+         "WHERE c.workspace_id = ? AND c.owner_id = ? AND c.deleted_at = ''")
+    args = [ws, owner_id]
     if status:
         q += " AND c.status = ?"
         args.append(status)
@@ -129,10 +129,10 @@ def add(ws, owner_id, title, body="", source="user"):
 
 
 def update(ws, card_id, agent=None, status=None, title=None, body=None, note=None, subtask_id=None):
-    """agent: the acting agent's session (None = the user or an automatic change), refused on a card
-    another agent holds. None/'' leaves a field as it is (body: None only)."""
+    """agent: the acting director (None = the user or an automatic change): only its own board, refused
+    on a card someone else holds. None/'' leaves a field as it is (body: None only)."""
     card = get(ws, card_id)
-    if not card:
+    if not card or (agent and card["owner_id"] != agent["id"]):
         return {"error": "not found"}
     if agent and (err := _held(card, agent)):
         return {"error": err}
@@ -142,9 +142,9 @@ def update(ws, card_id, agent=None, status=None, title=None, body=None, note=Non
             return {"error": f"status must be one of: {', '.join(STATUSES)}"}
         fields["status"] = status
         if status == "in_progress" and card["status"] != status:
-            fields["claimed_by"] = person()
-            if agent:
-                fields.update(owner_id=agent["id"], claimed_agent=agent["name"])
+            # the user or a linked task moving it: the board's director holds it
+            who = agent or team._so().get_session(card["owner_id"]) or {}
+            fields.update(claimed_by=person(), claimed_agent=who.get("name", ""))
         elif status != "in_progress":
             fields.update(claimed_by="", claimed_agent="")
     if title is not None and str(title).strip():
@@ -177,7 +177,7 @@ def delete(ws, card_id):
 
 def _held(card, agent):
     """'' if the agent may change the card, else who holds it."""
-    if card["status"] == "in_progress" and card["owner_id"] != agent["id"]:
+    if card["status"] == "in_progress" and (card["claimed_agent"], card["claimed_by"]) != (agent["name"], person()):
         return (f"card {card['id']} is in progress, held by {holder(card) or 'someone else'}: "
                 f"leave it, or ask the user to move it back to todo")
     return ""
@@ -188,7 +188,7 @@ def check_link(ws, card_id, director):
     if team.is_team_session(director):
         return "sub-agents and verifiers have no board"
     card = get(ws, card_id)
-    if not card:
+    if not card or card["owner_id"] != director["id"]:
         return f"card {card_id} not found"
     if card["status"] in FINAL:
         return f"card {card_id} is {card['status']}: move it back to todo first"
@@ -246,14 +246,17 @@ def routes(body, reply, ws_of):
     async def api_share(request):
         import board_sync                            # noqa: PLC0415
         if request.method == "GET":
-            return reply(await asyncio.to_thread(board_sync.settings, ws_of(request)))
+            return reply(await asyncio.to_thread(board_sync.settings, ws_of(request),
+                                                 request.query_params.get("owner_id", "")))
         b = await body(request)
-        return reply(await asyncio.to_thread(board_sync.save, ws_of(request, b), b.get("remote"), b.get("name")))
+        return reply(await asyncio.to_thread(board_sync.save, ws_of(request, b), str(b.get("owner_id") or ""),
+                                             b.get("remote"), b.get("name")))
 
     async def api_sync(request):
         import board_sync                            # noqa: PLC0415
+        b = await body(request)
         # A remote that fails is the sync's result (200 + error), not a bad request.
-        return JSONResponse(await board_sync.run(ws_of(request, await body(request))))
+        return JSONResponse(await board_sync.run(ws_of(request, b), str(b.get("owner_id") or "")))
 
     return [Route("/api/board", api_list),
             Route("/api/board/share", api_share, methods=["GET", "POST"]),
