@@ -2,7 +2,7 @@
 
 A director's tools see only its own board. A card in in_progress is HELD by (claimed_by, claimed_agent):
 the person and agent that took it, maybe on another computer (board_sync.py). The director may change or
-link it only while the claim is its own; the user (HTTP routes) always may. Deleting leaves a tombstone
+link it only while the claim is its own (or names no person and no other agent); the user (HTTP routes) always may. Deleting leaves a tombstone
 (deleted_at) so the card's uid can travel to other machines.
 
 The board only HOLDS work. Work is done by the director's sub-agents (team.spawn_subagent); a card
@@ -176,8 +176,11 @@ def delete(ws, card_id):
 
 
 def _held(card, agent):
-    """'' if the agent may change the card, else who holds it."""
-    if card["status"] == "in_progress" and (card["claimed_agent"], card["claimed_by"]) != (agent["name"], person()):
+    """'' if the agent (the board's director) may change the card, else who holds it."""
+    by, name = card["claimed_by"], card["claimed_agent"]
+    # No person on the claim (made before claims, or while no name was known): own unless it names another agent.
+    own = name in ("", agent["name"]) if not by else (name, by) == (agent["name"], person())
+    if card["status"] == "in_progress" and not own:
         return (f"card {card['id']} is in progress, held by {holder(card) or 'someone else'}: "
                 f"leave it, or ask the user to move it back to todo")
     return ""
