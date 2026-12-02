@@ -977,6 +977,92 @@ async def live_modes(exe, env, root):
         stop(proc)
 
 
+async def live_tree_click(exe, env, root):
+    """Một cú click ở cây thư mục mở file nhưng con trỏ ở lại cây, cả hai kiểu phím."""
+    for vim_keys in (True, False):
+        tag = "Vim keys" if vim_keys else "typing-first"
+        sid = f"editor-guard-click-{int(vim_keys)}"
+        addr = so._editor_addr(sid)
+        project = root / f"click-{int(vim_keys)}"
+        (project / "sub").mkdir(parents=True)
+        (project / "a.txt").write_text("a\n", encoding="utf-8")
+        (project / "b.txt").write_text("b\n", encoding="utf-8")
+        (project / "sub" / "c.txt").write_text("c\n", encoding="utf-8")
+        state = root / f"click-state-{int(vim_keys)}"
+        state.mkdir()
+        env2 = {**env, "XDG_STATE_HOME": str(state)}
+        cmd = so._nvim_cmd(sid, exe)
+        proc = subprocess.Popen([exe, "--headless", *cmd[1:], "a.txt"], cwd=project, env=env2,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def expr(e):
+            return _nvim_expr(exe, addr, env2, e)
+
+        def send(keys):
+            subprocess.run([exe, "--server", addr, "--remote-send", keys], env=env2, capture_output=True,
+                           timeout=20)
+
+        async def until(fn, seconds=10):
+            for _ in range(seconds * 10):
+                if fn():
+                    return True
+                await asyncio.sleep(0.1)
+            return bool(fn())
+
+        def click(label):
+            """Click thật (press + release) lên dòng có chữ `label` của cây."""
+            lua = ("(function() local t=require('nvim-tree.api').tree.winid(); local b=vim.api.nvim_win_get_buf(t);"
+                   "local row; for i,l in ipairs(vim.api.nvim_buf_get_lines(b,0,-1,false)) do "
+                   f"if l:find('{label}',1,true) then row=i end end;"
+                   "local p=vim.api.nvim_win_get_position(t);"
+                   "vim.api.nvim_set_current_win(t); vim.api.nvim_win_set_cursor(t,{1,0});"
+                   "vim.api.nvim_input_mouse('left','press','',0,p[1]+row-1,p[2]+3);"
+                   "vim.api.nvim_input_mouse('left','release','',0,p[1]+row-1,p[2]+3); return row end)()")
+            return expr(f"luaeval(\"{lua}\")")
+
+        def where():
+            return expr("luaeval(\"vim.bo.filetype .. '|' .. vim.fn.mode() .. '|' .. vim.fn.line('.')\")")
+
+        try:
+            check(f"[{tag}] nvim starts", await until(lambda: expr("v:vim_did_enter") == "1", 30), "no RPC")
+            if not vim_keys:
+                send("<C-\\><C-N><Cmd>OrchVimModes<CR>")
+            await asyncio.sleep(0.5)
+            check(f"[{tag}] key style is as asked", expr("luaeval('vim.g.orch_vim_keys == true')") in (
+                ("v:true", "true", "1") if vim_keys else ("v:false", "false", "0")), expr("luaeval('vim.g.orch_vim_keys')"))
+            row = click("b.txt")
+            ok = await until(lambda: "b.txt" in expr("luaeval(\"vim.iter(vim.api.nvim_list_wins()):map(function(w) "
+                             "return vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)) end):join(',')\")"), 5)
+            await asyncio.sleep(0.5)
+            state_now = where()
+            check(f"[{tag}] clicking a file shows it in the file window", ok, expr("bufname()"))
+            check(f"[{tag}] and the tree stays current, in Normal, on the clicked row",
+                  state_now == f"NvimTree|n|{row}", f"{state_now} (row {row})")
+            check(f"[{tag}] a clicked file is a normal buffer",
+                  expr("luaeval(\"#vim.fn.getbufinfo({buflisted=1})\")") == "2", "")
+            row = click("sub")
+            await asyncio.sleep(0.5)
+            state_now = where()
+            check(f"[{tag}] clicking a folder keeps the tree current",
+                  state_now == f"NvimTree|n|{row}", f"{state_now} (row {row})")
+            check(f"[{tag}] and opens it", "c.txt" in expr(
+                "luaeval(\"table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(require('nvim-tree.api').tree.winid()),0,-1,false),'|')\")"), "")
+            send("<CR>")
+            await asyncio.sleep(0.3)
+            click("a.txt")
+            await asyncio.sleep(0.3)
+            send("<CR>" if vim_keys else "<Right>")
+            await asyncio.sleep(0.5)
+            check(f"[{tag}] Enter on a file still goes to the file window", expr("&filetype") != "NvimTree", where())
+            send("<C-\\><C-N><Cmd>NvimTreeFocus<CR><Esc>")
+            await asyncio.sleep(0.5)
+            check(f"[{tag}] Esc in the tree goes to the file", expr("&filetype") != "NvimTree", where())
+        finally:
+            proc.kill()
+            proc.wait(10)
+            so._editor_clear_stale(addr)
+
+
 async def main_live():
     """nvim ghim thật + config bundled thật, không giao diện. Chạy ở CI Windows nên phải tự đủ."""
     exe = await asyncio.to_thread(so.nvim_install)
@@ -1011,6 +1097,7 @@ async def main_live():
     env = {**os.environ, **so._editor_env(), "HOME": str(home), "USERPROFILE": str(home),
            "LOCALAPPDATA": str(home / "AppData"), "XDG_STATE_HOME": str(home / "state")}
     await live_modes(exe, env, outside)
+    await live_tree_click(exe, env, outside)
     sid = "editor-guard-live"
     cmd = so._nvim_cmd(sid, exe)
     proc = subprocess.Popen([exe, "--headless", *cmd[1:]], cwd=project, env=env,

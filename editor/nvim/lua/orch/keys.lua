@@ -238,12 +238,17 @@ function M.tree_attach(bufnr)
   end
   -- In both styles, because the browser keeps Ctrl+W for itself.
   vim.keymap.set('n', '<Esc>', focus_editor, { buffer = bufnr, desc = 'Back to the editor', nowait = true })
-  -- One click opens, as in VS Code. nvim's click already moved the cursor onto the row. Then the
-  -- keyboard goes back to the file: nothing in the tree expects typing.
+  -- One click opens, as in VS Code, and the keyboard stays where the user clicked: only Enter, Right
+  -- and Esc move it to the file.
   vim.keymap.set({ 'n', 'i' }, '<LeftRelease>', function()
-    if vim.fn.getmousepos().winid ~= api.nvim_get_current_win() then return end
+    local win = api.nvim_get_current_win()
+    if vim.fn.getmousepos().winid ~= win then return end
+    local cursor = api.nvim_win_get_cursor(win)
     if api_tree.tree.get_node_under_cursor() then api_tree.node.open.edit() end
-    if vim.bo.filetype == 'NvimTree' and not M.vim_keys() then focus_editor() end
+    if not api.nvim_win_is_valid(win) then return end
+    api.nvim_set_current_win(win)
+    pcall(api.nvim_win_set_cursor, win, cursor)
+    vim.cmd.stopinsert()
   end, { buffer = bufnr })
 end
 
