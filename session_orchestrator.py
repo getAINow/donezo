@@ -3985,6 +3985,9 @@ def _user_has_statusline():
 # Hook báo lượt của terminal (xem on_turn_hook). --settings CỘNG thêm hook vào hook của người dùng,
 # không thay. PreCompact/SessionStart: `/compact` gõ tay không bắn UserPromptSubmit/Stop.
 TURN_HOOKS = ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact")
+# Hộp thoại giữa lượt nhận phím không phải chữ của ô nhập (xem note_terminal_input). Pre/PostToolUse
+# chỉ cho tool hỏi người dùng: không matcher là một tiến trình hook mỗi lần gọi tool.
+DIALOG_TOOLS = "AskUserQuestion|ExitPlanMode"
 
 
 def _statusline_settings():
@@ -3995,7 +3998,8 @@ def _statusline_settings():
     if not cmd:
         return None
     hook = [{"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}]
-    body = {"hooks": {ev: hook for ev in TURN_HOOKS}}
+    body = {"hooks": {ev: hook for ev in (*TURN_HOOKS, "PermissionRequest")}}
+    body["hooks"]["PreToolUse"] = body["hooks"]["PostToolUse"] = [{"matcher": DIALOG_TOOLS, **hook[0]}]
     if not _user_has_statusline():
         body["statusLine"] = {"type": "command", "command": _statusline_command()}
     f = DB_DIR / f"statusline-{ORCH_PORT}.json"
@@ -4807,13 +4811,25 @@ def terminal_writer(term, hooks):
     ô nhập thì chữ gõ vào là mất. hooks=False (agy, claude không lắp được --settings): không bao giờ
     biết lúc rảnh, nên signal tới là server đóng terminal và chạy nền (_process_signal_locked)."""
     return {"kind": "terminal", "term": term, "hooks": hooks, "busy": True, "draft": 0, "typed": 0.0,
-            "compact": False, "sig": None, "run": None, "started": False, "evicted": False}
+            "asking": None, "compact": False, "sig": None, "run": None, "started": False, "evicted": False}
 
 
 def note_terminal_input(w, data):
     """Byte người dùng gõ → mốc 'vừa gõ' + ước lượng ô nhập còn chữ dở. Byte xterm tự đáp truy vấn
-    TUI (ESC[…R, ESC[I/O) không phải người gõ nên bị bỏ."""
+    TUI (ESC[…R, ESC[I/O) không phải người gõ nên bị bỏ. Đang có hộp thoại (w["asking"], on_turn_hook)
+    thì phím là câu trả lời, không vào ô nhập: hộp quyền đóng ở phím số / Enter đầu tiên, mọi hộp
+    đóng ở Esc; phím sau đó lại là nháp."""
     data = str(data or "")
+    if w["asking"]:
+        s = "\x1b" if data == "\x1b" else _ESC_RE.sub("", _PASTE_RE.sub("x", data))
+        if not s:
+            return
+        w["typed"] = time.monotonic()
+        end = next((i for i, ch in enumerate(s) if ch == "\x1b" or (w["asking"] == "perm" and ch in "\r0123456789")),
+                   None)
+        if end is None:
+            return
+        w["asking"], data = None, s[end + 1:]
     if "\x1b[A" in data or "\x1bOA" in data:   # ↑ kéo câu cũ vào ô nhập: không thấy chữ nhưng có nháp
         w["draft"], w["typed"] = max(w["draft"], 1), time.monotonic()
     s = _ESC_RE.sub("", _PASTE_RE.sub("x", data))
@@ -4883,6 +4899,10 @@ def on_turn_hook(card_id, p):
     if not w or w["kind"] != "terminal":
         return
     ev = p.get("hook_event_name")
+    # PermissionRequest/PreToolUse mở hộp thoại; mọi hook khác (PostToolUse, Stop, …) là nó đã đóng.
+    # Không có hook nào khi duyệt/từ chối hộp quyền: note_terminal_input đóng nó theo phím.
+    w["asking"] = (("ask" if re.fullmatch(DIALOG_TOOLS, str(p.get("tool_name"))) else "perm")
+                   if ev in ("PermissionRequest", "PreToolUse") else None)
     if ev in ("UserPromptSubmit", "PreCompact"):
         w.update(busy=True, started=bool(w["sig"]),
                  compact=ev == "PreCompact" and p.get("trigger") == "manual")
