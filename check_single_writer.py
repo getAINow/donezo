@@ -59,7 +59,7 @@ import session_orchestrator as so     # noqa: E402
 assert so.DB_DIR.is_relative_to(TMP), so.DB_DIR    # never the real ~/.session_orch_db
 so._ensure_db()
 
-FAKE.write_text(r'''import codecs, json, os, re, signal, subprocess, sys, time
+FAKE.write_text(r'''import codecs, json, os, re, select, signal, subprocess, sys, time
 LOG = os.environ["FAKE_LOG"]
 args = sys.argv[1:]
 sid = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--resume", "--session-id", "--conversation")), "")
@@ -105,6 +105,9 @@ if "--settings" in args:
 def hook(ev, **kw):
     """Exactly what Claude Code does: each command through the shell, the event JSON on stdin."""
     for group in hooks.get(ev, []):
+        m = group.get("matcher")
+        if m and m != "*" and not re.fullmatch(m, kw.get("tool_name", "")):
+            continue
         for h in group.get("hooks", []):
             subprocess.run(h["command"], shell=True, capture_output=True, timeout=10,
                            input=json.dumps({"session_id": sid, "hook_event_name": ev, **kw}).encode())
@@ -121,6 +124,40 @@ tty.setraw(0)
 log(who="term", ev="open")
 hook("SessionStart", source="resume")
 log(who="term", ev="ready")
+dec = codecs.getincrementaldecoder("utf-8")()
+raw = ""
+
+
+def more(timeout=None):
+    global raw
+    if timeout is not None and not select.select([0], [], [], timeout)[0]:
+        return False
+    data = os.read(0, 65536)
+    if not data:
+        bye()
+    raw += dec.decode(data)
+    return True
+
+
+def dialog(kind):
+    """A dialog during the turn takes the keys, not the input box: a permission prompt closes on
+    a digit or Enter, AskUserQuestion on Enter; both on a bare Esc. Returns the closing key."""
+    global raw
+    while True:
+        while not raw:
+            more()
+        if raw[0] == "\x1b":
+            if len(raw) < 3 and more(0.05):
+                continue
+            m = re.match(r"\x1b(\[[0-?]*[ -/]*[@-~]|O.)", raw)
+            if m:
+                raw = raw[m.end():]
+                continue
+            raw = raw[1:]
+            return "esc"
+        ch, raw = raw[0], raw[1:]
+        if ch == "\r" or (kind == "perm" and ch in "0123456789"):
+            return ch
 
 
 def submit(text):
@@ -133,18 +170,25 @@ def submit(text):
         return
     log(who="term", ev="start", prompt=text)
     hook("UserPromptSubmit", prompt=text)
+    m = re.search(r"dialog=(\w+)", text)
+    if m:                                          # a tool needing the user: AskUserQuestion or a permission prompt
+        tool = "AskUserQuestion" if m.group(1) == "ask" else "Bash"
+        hook("PreToolUse", tool_name=tool, tool_input={})
+        if tool == "Bash":
+            hook("PermissionRequest", tool_name=tool, tool_input={})
+        log(who="term", ev="dialog", kind=m.group(1))
+        key = dialog(m.group(1))
+        if key != "esc":                           # Esc rejects the tool: no PostToolUse
+            hook("PostToolUse", tool_name=tool, tool_input={}, tool_response={})
+        log(who="term", ev="answered", key=key)
     time.sleep(secs(text))
     log(who="term", ev="end")
     hook("Stop", last_assistant_message="reply to: " + text[-30:])
 
 
-dec = codecs.getincrementaldecoder("utf-8")()
-buf, paste, raw = "", False, ""
+buf, paste = "", False
 while True:
-    data = os.read(0, 65536)
-    if not data:
-        bye()
-    raw += dec.decode(data)
+    more()
     while raw:
         if raw.startswith("\x1b[200~"):
             paste, raw = True, raw[6:]
@@ -163,6 +207,8 @@ while True:
                 buf = ""
             elif ch == "\x7f":
                 buf = buf[:-1]
+            elif ch == "\x15":
+                buf = ""
             elif ch >= " ":
                 buf += ch
 ''', encoding="utf-8")
@@ -191,7 +237,8 @@ so.main()
 ''', encoding="utf-8")
 
 WS = so.DEFAULT_WORKSPACE
-CARDS = ["sw-one", "sw-two", "sw-three", "sw-five", "sw-six", "sw-seven", "sw-agy"]
+CARDS = ["sw-one", "sw-two", "sw-three", "sw-five", "sw-six", "sw-seven", "sw-agy", "sw-perm", "sw-ask",
+         "sw-esc", "sw-ahead", "sw-after-ask", "sw-after-perm"]
 for c in CARDS:
     so.register_session(c, c, cwd=str(TMP / "work"), model="agy" if c == "sw-agy" else "",
                         workspace_id=WS)
@@ -278,6 +325,10 @@ class Term:
         for ch in text:                             # one key per frame, like a person
             await self.ws.send(json.dumps({"t": "i", "d": ch}))
             await asyncio.sleep(0.02)
+
+    async def key(self, seq):                       # one key that is several bytes (an arrow), one frame
+        await self.ws.send(json.dumps({"t": "i", "d": seq}))
+        await asyncio.sleep(0.02)
 
     async def close(self):
         await self.ws.close()
@@ -439,6 +490,83 @@ async def main():
          t.code is None and len(events(session="sw-agy", ev="open")) == 2, events(session="sw-agy", ev="open"))
     await t.close()
 
+    # 9-13 · keys that answer a dialog in the CLI (permission prompt, AskUserQuestion) are not a draft
+    async def dialog_turn(card, line):
+        t = await Term().open(card)
+        await until(lambda: events(session=card, ev="ready"))
+        await t.type(line + "\r")
+        await until(lambda: events(session=card, ev="dialog"))
+        return t, send(card, f"{card} message")
+
+    def alone(card, sig, before):
+        """Delivered, typed in as its own prompt into an empty box, after `before` prompts."""
+        prompts = [e["prompt"] for e in events(session=card, who="term", ev="start")]
+        pastes = events(session=card, ev="paste_start")
+        return (finished(sig) and len(prompts) == before + 1 and f"{card} message" in prompts[-1]
+                and len(pastes) == 1 and pastes[0]["draft"] == "", (sig_status(sig), prompts, pastes))
+
+    async def held(card, sig):
+        """After the turn ended and past TYPING_QUIET, the signal is still waiting."""
+        await until(lambda: events(session=card, who="term", ev="end"))
+        await asyncio.sleep(3)
+        return (sig_status(sig) == "pending" and not events(session=card, ev="paste_start"),
+                (sig_status(sig), events(session=card)))
+
+    t, s = await dialog_turn("sw-perm", "work=1 dialog=perm run a tool")
+    await t.type("1")
+    await until(lambda: finished(s), 12)
+    case(9, "a) `1` answered the permission prompt; after Stop the signal went in, no other key", *alone("sw-perm", s, 1))
+    await t.close()
+
+    t, s = await dialog_turn("sw-ask", "work=1 dialog=ask pick one")
+    for k in ("2", "\x1b[B", " ", "1", "\r"):
+        await t.key(k)
+    await until(lambda: finished(s), 12)
+    case(10, "b) AskUserQuestion answered (2, Down, space, 1, Enter); after Stop the signal went in",
+         *alone("sw-ask", s, 1))
+    await t.close()
+
+    t, s = await dialog_turn("sw-esc", "work=1 dialog=ask pick one")
+    await t.key("2")
+    await t.key("\x1b")
+    await until(lambda: finished(s), 12)
+    case(11, "c) dialog dismissed with Esc, no close hook; after Stop the signal went in",
+         events(session="sw-esc", ev="answered", key="esc") and alone("sw-esc", s, 1)[0], alone("sw-esc", s, 1)[1])
+    await t.close()
+
+    t = await Term().open("sw-ahead")
+    await until(lambda: events(session="sw-ahead", ev="ready"))
+    await t.type("work=2 a busy turn\r")
+    await until(lambda: events(session="sw-ahead", who="term", ev="start"))
+    await t.type("half typed")
+    s = send("sw-ahead", "sw-ahead message")
+    case(12, "d) text typed ahead while busy, no dialog, holds the signal after Stop", *await held("sw-ahead", s))
+    await t.key("\x15")
+    await until(lambda: finished(s), 12)
+    case(12, "d) Ctrl-U clears it; then the signal went in alone", *alone("sw-ahead", s, 1))
+    await t.close()
+
+    t, s = await dialog_turn("sw-after-ask", "work=3 dialog=ask pick one")
+    await t.type("1\r")
+    await until(lambda: events(session="sw-after-ask", ev="answered"))
+    await t.type("after")
+    case(13, "e) text typed after AskUserQuestion closed (PostToolUse) is a draft again", *await held("sw-after-ask", s))
+    await t.key("\x15")
+    await until(lambda: finished(s), 12)
+    case(13, "e) cleared with Ctrl-U, then the signal went in alone", *alone("sw-after-ask", s, 1))
+    await t.close()
+
+    t, s = await dialog_turn("sw-after-perm", "work=2 dialog=perm run a tool")
+    await t.type("1xy")
+    case(13, "e) text typed after the digit that answered the permission prompt is a draft",
+         *await held("sw-after-perm", s))
+    await t.type("\r")
+    await until(lambda: finished(s), 12)
+    prompts = [e["prompt"] for e in events(session="sw-after-perm", who="term", ev="start")]
+    case(13, "e) Enter sent it as its own turn, then the signal went in alone",
+         alone("sw-after-perm", s, 2)[0] and prompts[1] == "xy", alone("sw-after-perm", s, 2)[1])
+    await t.close()
+
     # 4 · across every case above, no two writers of one card ever overlapped
     for c in CARDS:
         bad = overlaps(c)
@@ -453,6 +581,11 @@ def hooks_through_shells():
     cmd = ((body.get("hooks") or {}).get("Stop") or [{}])[0].get("hooks", [{}])[0].get("command", "")
     case(0, "Donezo's own settings file carries the turn hooks",
          set(body.get("hooks") or {}) >= {"UserPromptSubmit", "Stop"} and cmd, body)
+    hooks = body.get("hooks") or {}
+    tools = {ev: [g.get("matcher") for g in hooks.get(ev, [])] for ev in ("PreToolUse", "PostToolUse")}
+    case(0, "it carries the four turn hooks + the dialog hooks; per-tool ones only for AskUserQuestion|ExitPlanMode",
+         set(hooks) >= {"SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "PermissionRequest"}
+         and all(m == ["AskUserQuestion|ExitPlanMode"] for m in tools.values()), hooks)
     shells = [["cmd", "/c", cmd], ["powershell", "-NoProfile", "-Command", cmd]] if NT else [["sh", "-c", cmd]]
     for sh in shells if cmd else []:
         r = subprocess.run(sh, input=json.dumps({"session_id": "nope", "hook_event_name": "Stop"}).encode(),
