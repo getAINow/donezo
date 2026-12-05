@@ -625,6 +625,12 @@ def _library_writer(from_role: str, workspace_id: str = ""):
     return library, root, me, ""
 
 
+def _library_changed():
+    """Tell open dashboards (every workspace: the library is shared) to reload the skill list."""
+    import session_orchestrator as orch
+    orch.publish({"type": "library"})
+
+
 def _saved_by(me):
     return f"{me['name']} (workspace {me.get('workspace_id') or 'default'})"
 
@@ -676,6 +682,7 @@ async def library_save(from_role: str, name: str, when_to_use: str, body: str, s
     res = library.save(root, name, when_to_use, body, sources, rationale, _saved_by(me))
     if res.get("error"):
         return f"⛔ {res['error']}"
+    _library_changed()
     return f"Saved skill '{res['name']}' version {res['version']}."
 
 
@@ -687,6 +694,7 @@ async def library_remove(from_role: str, name: str, workspace_id: str = ""):
     if err:
         return err
     res = library.remove(root, name)
+    _library_changed()
     return f"⛔ {res['error']}" if res.get("error") else f"Removed skill '{name}' (kept aside; library_restore brings it back)."
 
 
@@ -700,6 +708,7 @@ async def library_restore(from_role: str, name: str, version: int = 0, workspace
     res = library.restore(root, name, version, _saved_by(me))
     if res.get("error"):
         return f"⛔ {res['error']}"
+    _library_changed()
     return f"Restored skill '{name}' ({res['restored']}); current version {res['version']}."
 
 
@@ -737,6 +746,7 @@ async def library_take(from_role: str, name: str, workspace_id: str = ""):
         library._write(p, library.with_block(p.read_text(encoding="utf-8"), name, blk))
     import session_orchestrator as orch
     orch.record_library_use(me, name, version, "take")
+    _library_changed()
     return f"Took skill '{name}' version {version} into your playbook ({len(copies)} copies)."
 
 
@@ -758,6 +768,7 @@ async def library_decline(from_role: str, name: str, reason: str, workspace_id: 
         library._write(p, library.without_block(t, name))
     import session_orchestrator as orch
     orch.record_library_use(me, name, (cur.get("source") or {}).get("version") or 0, "decline", reason)
+    _library_changed()
     return f"Declined skill '{name}'" + (" and removed it from your playbook." if held else ".")
 
 

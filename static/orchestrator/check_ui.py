@@ -785,6 +785,27 @@ if "notify" in pane or "notifySync();" not in shell or "if (PANE || !SUBS[view])
 check("desktop notifications: final outcomes only, shell only, permission from the switch", gaps,
       "one notification per outcome, asked for by a click")
 
+# 23 · Skill library (Knowledge tab): read-only, and agent-written text is escaped. Mất một mảnh là
+# skill rỗng không có trạng thái trống, hoặc một thẻ <img> trong thân skill chạy trong dashboard.
+gaps = set()
+for need in ('id="skill-list"', 'id="skill-empty"', "Skill library", "ask your surveyor agent in its terminal",
+             "No skills yet. Create an agent with the surveyor role and ask it to survey your agents.",
+             ".skill-row:focus-visible"):
+    if need not in HTML:
+        gaps.add(f"index.html needs {need}")
+lib = JS[JS.index("let SKILLS = "):JS.index('window.addEventListener("resize", () => {\n  if (!kg')]
+if re.search(r'api\([^)]*,\s*"(POST|PUT|DELETE|PATCH)"|method:|<button[^>]*onclick|<a |<input|<textarea|<form', lib):
+    gaps.add("the library view must only GET and draw no action, link or field")
+if 'ev.type === "library"' not in JS or 'name === "knowledge") skillLoad()' not in tabs:
+    gaps.add("the library must load with the tab and on the SSE library event")
+for field in ("d.text", "x)", "src.rationale", "u.agent", "u.reason", "k.when_to_use", "k.name"):
+    if not re.search(r"esc\([^`]*" + re.escape(field), lib):
+        gaps.add(f"{field} must go through esc()")
+if "innerHTML" in lib and lib.count("innerHTML") != 1 or "marked" in lib or "DOMPurify" in lib:
+    gaps.add("skill text is shown as escaped plain text, never rendered as markdown/HTML")
+check("skill library: read-only, loaded with the tab and on the library event, text escaped", gaps,
+      "a skill body with markup runs in the dashboard, or the view gains a button that changes the library")
+
 if fails:
     print("\n" + "\n\n".join(fails))
     sys.exit(1)

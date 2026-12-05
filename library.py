@@ -136,7 +136,7 @@ def list_skills(root):
         src = _source(d)
         out.append({"name": d.name, "version": src.get("version", 0),
                     "when_to_use": _description(f.read_text(encoding="utf-8")),
-                    "saved_at": src.get("saved_at", "")})
+                    "saved_at": src.get("saved_at", ""), "saved_by": src.get("saved_by", "")})
     return out
 
 
