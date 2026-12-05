@@ -145,21 +145,24 @@ Scrolling loads more, 10 at a time.</p>
 Use one when the same sequence of jobs comes back again and again, or when the one who makes the work should not be
 the one who approves it. Your director creates a workflow when you ask for one. You do not write it yourself.</p>
 <ul>
-  <li><strong>A run.</strong> The director starts a run with a job. The roles run one after the other, in the director's folder.
+  <li><strong>A run.</strong> The director starts a run with a job. The roles run one after the other, on the run's own branch in its own folder. The director's folder and the main branch are not touched.
     Each role is a fresh session that gets the job and the reports of the roles before it. The director is messaged once,
     when the run is done or stopped.</li>
   <li><strong>A role delegates.</strong> A role does no hands-on work itself. It splits its job into units and hands each
     one to a sub-agent, and an independent verifier checks each one. The role reads, reviews what passed, merges it into
-    the folder and writes its report from the verified results. It cannot end its step before at least one of its
+    the run's branch and writes its report from the verified results. It cannot end its step before at least one of its
     sub-agents has passed or failed.</li>
-  <li><strong>One at a time.</strong> A director has one run at a time. While it runs, the director waits: it does not
-    edit or merge in the folder and cannot delegate to sub-agents of its own.</li>
+  <li><strong>One at a time.</strong> A director has one run at a time. While it runs, the director keeps working and
+    can delegate to sub-agents of its own.</li>
+  <li><strong>Only the director merges.</strong> When the run is done, the director gets the run's branch, reviews the
+    changes and merges them into the main branch, as it does for a sub-agent. If the main branch changed during the
+    run, conflicts are resolved at this merge.</li>
   <li><strong>Sent back.</strong> A role that reviews the work can send it back to an earlier role with its findings.
     That role runs again with them. If the same step is sent back twice, the run stops.</li>
   <li><strong>When a role fails.</strong> A role that ends without a report gets one more try. After a second failure
     the run stops, and the director is told which step and why.</li>
   <li><strong>Resume.</strong> A stopped run is not lost. The director fixes the cause, for example a role's
-    instructions, and starts again at the step that stopped. The reports of the earlier steps carry over.
+    instructions, and starts again at the step that stopped, on the same branch. The reports of the earlier steps carry over.
     If the cause is unclear, it asks you first.</li>
   <li><strong>Tool limit.</strong> The tools listed for a step go to the role's sub-agents and their verifiers. They can
     use only those tools, plus reading files and git, and a sub-agent can also edit files. Anything else, such as running
