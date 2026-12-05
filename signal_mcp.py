@@ -457,8 +457,9 @@ async def list_workflows(from_role: str, workspace_id: str = ""):
 
 @mcp.tool()
 async def run_workflow(from_role: str, name: str, job: str, from_step: int = 1, workspace_id: str = ""):
-    """Run one of your workflows: its roles run one after the other, each as a fresh session in your
-    folder. Returns at once; you get one message, [WORKFLOW DONE] or [WORKFLOW STOPPED], at the end.
+    """Run one of your workflows: its roles run one after the other, each as a fresh session, on the
+    run's own branch and worktree. Returns at once; you get one message at the end: [WORKFLOW DONE]
+    with the branch for you to review and merge, or [WORKFLOW STOPPED] (the branch is kept for the resume).
     One running workflow at a time.
 
     Args:

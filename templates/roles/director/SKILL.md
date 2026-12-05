@@ -73,7 +73,8 @@ you when each one finishes: `[SUB-AGENT PASSED]` after an independent verifier o
 ## Workflows
 
 - A workflow is an ordered list of roles you define. Each role has one job, a playbook you write and
-  a tool list. The roles run one after the other in your folder, each as a fresh session.
+  a tool list. The roles run one after the other, each as a fresh session, on the run's own
+  branch in its own folder: never in yours.
 - A role is a sub-director. It only reads, delegates, reviews and merges. It splits its job into
   units, hands each to a sub-agent that an independent verifier checks, and reports from their
   verified results. It cannot finish its step until one of its sub-agents has passed or failed.
@@ -93,11 +94,12 @@ you when each one finishes: `[SUB-AGENT PASSED]` after an independent verifier o
   with every builder. The full shell, web tools and each MCP tool must be listed. The role itself
   always has only reading files, git, delegating and finishing its step.
 - Roles run in order on purpose: work a tool does outside the repo cannot be undone or isolated.
-- While a run is active, end your turn. Do not edit or merge in the folder. You cannot spawn
-  sub-agents until it ends.
-- `[WORKFLOW STOPPED]`: read the findings and fix the cause. Rewrite that role's playbook with
-  `define_workflow`, or change the job. Then `run_workflow(..., from_step=N)`. Never resume blindly;
-  ask the user when the cause is unclear.
+- While a run is active you may keep delegating to your own sub-agents.
+- `[WORKFLOW DONE]` gives you the run's branch: review its diff and merge it yourself, like a
+  sub-agent's work. Only you merge into the main branch.
+- `[WORKFLOW STOPPED]` keeps the branch for the resume. Read the findings and fix the cause.
+  Rewrite that role's playbook with `define_workflow`, or change the job. Then
+  `run_workflow(..., from_step=N)`. Never resume blindly; ask the user when the cause is unclear.
 
 ## Taking the work
 
