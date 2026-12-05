@@ -581,6 +581,123 @@ async def board_sync(from_role: str, workspace_id: str = ""):
             + (f", {res['skipped']} file(s) from the remote skipped (invalid, or a card on another board here)." if res["skipped"] else "."))
 
 
+# ─── Skill library (library.py): one per computer, written only by the surveyor ─────────────
+
+def _library_caller(from_role: str, workspace_id: str = ""):
+    """(library root, your session, error). Team sessions have no library."""
+    orch, me, err = _caller(from_role, workspace_id)
+    if err:
+        return None, None, err
+    import team
+    if team.is_team_session(me):
+        return None, None, "⛔ sub-agents and verifiers have no skill library — report back to your director."
+    from pathlib import Path
+    return Path(orch.DB_DIR) / "library", me, ""
+
+
+_ONLY_USER = "only the user can approve this, in your terminal"
+
+
+def _library_writer(from_role: str, workspace_id: str = ""):
+    """(library module, root, your session, error) for a write. Allowed only to a session made from
+    the surveyor template, and only in a turn the user typed into its open terminal: a terminal turn
+    a signal started has _WRITERS[id]["sig"] set until its Stop hook, and a background run (no
+    terminal, or {"kind": "run"}) is always started by a signal. Another agent never approves."""
+    root, me, err = _library_caller(from_role, workspace_id)
+    if err:
+        return None, None, None, err
+    import library
+    import session_orchestrator as orch
+    if me.get("template") != "surveyor":
+        return None, None, None, "⛔ only the surveyor writes the skill library; you can library_list and library_read."
+    w = orch._WRITERS.get(me["id"])
+    if not w:
+        return None, None, None, (f"⛔ {_ONLY_USER}, and your terminal is not open. Ask the user to open "
+                                  f"your card's terminal and say yes to the draft there.")
+    if w.get("kind") != "terminal" or w.get("sig") is not None:
+        return None, None, None, (f"⛔ this turn was started by a message from an agent or the system, "
+                                  f"not by the user: {_ONLY_USER}. Show the draft there and wait for their yes.")
+    return library, root, me, ""
+
+
+def _saved_by(me):
+    return f"{me['name']} (workspace {me.get('workspace_id') or 'default'})"
+
+
+@mcp.tool()
+async def library_list(from_role: str, workspace_id: str = ""):
+    """The skill library shared by every workspace on this computer: each skill's name, version,
+    when to use it, and when it was saved. Read one with library_read."""
+    root, me, err = _library_caller(from_role, workspace_id)
+    if err:
+        return err
+    import library
+    rows = library.list_skills(root)
+    if not rows:
+        return "The skill library is empty."
+    return json.dumps(rows, ensure_ascii=False)
+
+
+@mcp.tool()
+async def library_read(from_role: str, name: str, version: int = 0, workspace_id: str = ""):
+    """Full text and sources of a library skill. version 0 = the current one; N = an earlier version."""
+    root, me, err = _library_caller(from_role, workspace_id)
+    if err:
+        return err
+    import library
+    res = library.read(root, name, version)
+    if res.get("error"):
+        return f"⛔ {res['error']}"
+    return (f"{res['text']}\n--- version {res['source'].get('version')} of {res['current']} · source.json:\n"
+            + json.dumps(res["source"], ensure_ascii=False, indent=2))
+
+
+@mcp.tool()
+async def library_save(from_role: str, name: str, when_to_use: str, body: str, sources: list[str],
+                       rationale: str = "", workspace_id: str = ""):
+    """Surveyor only, and only after the user said yes to this exact draft in your terminal.
+    Creates the skill or saves a new version (the previous version is kept).
+
+    Args:
+        name: lowercase letters, digits, hyphens; max 48 characters.
+        when_to_use: one or two sentences saying when an agent should use it (max 400 characters).
+        body: the skill itself (max 120 lines, 8000 characters). No project names, paths, people or secrets.
+        sources: the agents, verified tasks and recorded decisions it came from; at least one.
+        rationale: why this is general enough for other projects.
+    """
+    library, root, me, err = _library_writer(from_role, workspace_id)
+    if err:
+        return err
+    res = library.save(root, name, when_to_use, body, sources, rationale, _saved_by(me))
+    if res.get("error"):
+        return f"⛔ {res['error']}"
+    return f"Saved skill '{res['name']}' version {res['version']}."
+
+
+@mcp.tool()
+async def library_remove(from_role: str, name: str, workspace_id: str = ""):
+    """Surveyor only, after the user said yes in your terminal. Takes a skill out of the library;
+    it is kept aside and library_restore brings it back."""
+    library, root, me, err = _library_writer(from_role, workspace_id)
+    if err:
+        return err
+    res = library.remove(root, name)
+    return f"⛔ {res['error']}" if res.get("error") else f"Removed skill '{name}' (kept aside; library_restore brings it back)."
+
+
+@mcp.tool()
+async def library_restore(from_role: str, name: str, version: int = 0, workspace_id: str = ""):
+    """Surveyor only, after the user said yes in your terminal. version 0: bring back a removed
+    skill. version N: make that earlier version the current one (saved as a new version)."""
+    library, root, me, err = _library_writer(from_role, workspace_id)
+    if err:
+        return err
+    res = library.restore(root, name, version, _saved_by(me))
+    if res.get("error"):
+        return f"⛔ {res['error']}"
+    return f"Restored skill '{name}' ({res['restored']}); current version {res['version']}."
+
+
 @mcp.tool()
 async def record_decision(from_role: str, decision: str, reason: str = "", evidence: str = "",
                           workspace_id: str = ""):
