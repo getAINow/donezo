@@ -470,6 +470,25 @@ async def case_i():
           == {("new-agent", "decline", "Not my job here."), ("new-dir", "take", ""), ("init-agent", "take", "")}
           and w.status_code == 405,
           f"{r.text[:400]} {w.status_code}")
+    async with client() as c:
+        v1 = await c.get("/api/library", params={"name": "debug-loop", "version": 1})
+        cur = await c.get("/api/library", params={"name": "debug-loop"})
+        bad = [await c.get("/api/library", params={"name": n, "version": v})
+               for n, v in (("no-such-skill", 0), ("../etc", 0), ("debug-loop", 99))]
+        verbs = [(await c.request(m, "/api/library", params={"name": "debug-loop"})).status_code
+                 for m in ("POST", "PUT", "DELETE", "PATCH")]
+    check("i) GET /api/library?name&version reads one version (404 JSON if unknown); writes are 405",
+          v1.status_code == 200 and v1.json()["text"] == library.read(so.DB_DIR / "library", "debug-loop", 1)["text"]
+          and v1.json()["source"]["version"] == 1 and cur.json()["source"]["version"] == 4
+          and cur.json()["versions"] == [1, 2, 3]
+          and [b.status_code for b in bad] == [404, 404, 404] and all("error" in b.json() for b in bad)
+          and verbs == [405] * 4, f"{v1.text[:200]} {[b.status_code for b in bad]} {verbs}")
+    q = asyncio.Queue()
+    so._subscribers.add((q, None))
+    await signal_mcp.library_take(from_role="new-agent", name="debug-loop")
+    so._subscribers.discard((q, None))
+    check("i) taking a skill publishes a library event for open dashboards",
+          q.get_nowait()["type"] == "library" if not q.empty() else False, "no event")
 
 
 async def case_j():

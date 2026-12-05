@@ -607,7 +607,22 @@
   #tab-history[hidden] { display: none; }
 
   /* ── Knowledge: đồ thị chỉ đọc ─────────────────────────────────────────── */
-  #tab-knowledge { flex: 1; min-height: 0; width: 100%; position: relative; overflow: hidden; background: var(--canvas); }
+  #tab-knowledge { flex: 1; min-height: 0; width: 100%; overflow-y: auto; overflow-x: hidden; background: var(--canvas); }
+  .kg-stage { position: relative; height: max(320px, 62%); overflow: hidden; }
+  .skill-lib { padding: 20px; display: grid; gap: 8px; min-width: 0; max-width: 1480px; margin: 0 auto; }
+  .skill-lib h2 { margin: 0; font-size: 15px; }
+  #skill-list { display: grid; gap: 8px; min-width: 0; }
+  .skill-row { text-align: left; color: var(--text); cursor: pointer; }
+  .skill-row:hover { border-color: var(--border-strong); }
+  .skill-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .skill-top { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+  .skill-top b { overflow-wrap: anywhere; }
+  .skill-meta { color: var(--muted); }
+  .skill-body { display: grid; gap: 8px; min-width: 0; cursor: auto; }
+  .skill-body pre { margin: 0; max-height: min(50vh, 420px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+    background: var(--bg); border-radius: var(--r-ctl); padding: 8px 10px; font: 12px var(--mono); }
+  .skill-body ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+  .skill-vers button { font-size: 11px; padding: 1px 7px; }
   #tab-knowledge[hidden] { display: none; }
   .kg-svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
   .kg-l { stroke: var(--border-strong); stroke-width: 1.2; }
@@ -1649,6 +1664,7 @@
 
     <!-- Chỉ đọc: kéo node là tương tác duy nhất. Toàn bộ do kgRender() dựng. -->
     <div id="tab-knowledge" hidden>
+      <div class="kg-stage">
       <svg id="kg-svg" class="kg-svg" role="img" aria-label="Knowledge graph"></svg>
       <div class="kg-legend" aria-label="Legend">
         <span><svg width="14" height="14"><circle class="kg-agent" cx="7" cy="7" r="6"/></svg>Agent</span>
@@ -1668,6 +1684,13 @@
         <span><svg width="26" height="14"><line class="kg-l kg-looked_up" x1="1" y1="7" x2="22" y2="7" marker-end="url(#kg-arrow-looked_up)"/></svg>Looked up</span>
       </div>
       <div id="kg-empty" class="cv-empty" hidden>No shared knowledge in this workspace yet: no memories, decisions or signals.</div>
+      </div>
+      <section class="skill-lib" aria-labelledby="skill-title">
+        <h2 id="skill-title">Skill library</h2>
+        <div class="hint">Shared by every workspace on this computer. To add, change or remove a skill, ask your surveyor agent in its terminal.</div>
+        <div id="skill-list" class="skill-list"></div>
+        <div id="skill-empty" class="tb-empty" hidden>No skills yet. Create an agent with the surveyor role and ask it to survey your agents.</div>
+      </section>
     </div>
 
     <div id="tab-history" hidden>

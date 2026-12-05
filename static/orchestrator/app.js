@@ -3415,6 +3415,7 @@ function switchTab(name) {
   }
   if (name === "team") teamLoad().catch((e) => console.error(e));
   if (name === "knowledge") kgLoad().catch((e) => console.error(e));
+  if (name === "knowledge") skillLoad().catch((e) => console.error(e));
   if (name === "board") boardLoad().catch((e) => console.error(e));
   // Transcript đang là cột của Activity: rời tab thì đóng, kẻo drawer kẹt trong tab bị ẩn.
   if (name !== "history" && $("drawer").parentElement === $("tab-history")) closeDrawer();
@@ -3559,6 +3560,73 @@ $("kg-svg").addEventListener("pointermove", (e) => {
 for (const t of ["pointerup", "pointercancel"]) $("kg-svg").addEventListener(t, (e) => {
   if (kg && kg.drag && kg.drag.id === e.pointerId) kg.drag = null;
 });
+// ── Skill library: read-only. Every change happens by chatting with the surveyor agent. ──
+let SKILLS = [], skillOpen = null, skillShow = 0, skillDetail = {};   // open skill, version on show, text by "name@version"
+async function skillLoad() {
+  SKILLS = (await api("/api/library")).skills;
+  if (skillOpen && !SKILLS.some((k) => k.name === skillOpen)) skillOpen = null;
+  skillDetail = {};
+  skillRender();
+  if (skillOpen) skillFetch(skillOpen, skillShow);
+}
+async function skillFetch(name, version) {
+  const key = name + "@" + version;
+  if (!skillDetail[key]) skillDetail[key] = await api("/api/library?" + new URLSearchParams({ name, version })).catch(() => null);
+  if (skillOpen === name && skillShow === version) skillRender();
+}
+function skillToggle(name, version = 0, keep = false) {
+  skillOpen = keep || skillOpen !== name ? name : null;
+  skillShow = version;
+  skillRender();
+  if (skillOpen) skillFetch(skillOpen, skillShow);
+  const row = document.querySelector(`.skill-row[data-skill="${CSS.escape(name)}"]`);
+  if (row) row.focus();
+}
+// library saved_at is UTC ("...Z"); the uses table stores local time, so show both as local.
+const skillDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : shortDateTime(new Date(d - d.getTimezoneOffset() * 60000).toISOString()); };
+const skillUses = (k, action) => k.uses.filter((u) => u.action === action).map((u) =>
+  `<li>${esc(u.agent)} · v${esc(u.version)} · ${esc(shortDateTime(u.ts))}${u.reason ? ` · ${esc(u.reason)}` : ""}</li>`).join("");
+function skillBody(k) {
+  const d = skillDetail[k.name + "@" + skillShow];
+  if (!d) return `<div class="skill-meta">Loading…</div>`;
+  const src = d.source || {}, taken = skillUses(k, "take"), declined = skillUses(k, "decline");
+  const earlier = (d.versions || []).map((v) =>
+    `<button type="button" class="secondary" data-ver="${esc(v)}">v${esc(v)}</button>`).join(" ");
+  return `<div class="skill-body">
+    <pre>${esc(d.text)}</pre>
+    <div><b>Sources</b><ul>${(src.sources || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+    ${src.rationale ? `<div><b>Rationale</b><div>${esc(src.rationale)}</div></div>` : ""}
+    <div><b>Taken by</b>${taken ? `<ul>${taken}</ul>` : ` <span class="skill-meta">nobody yet</span>`}</div>
+    <div><b>Declined by</b>${declined ? `<ul>${declined}</ul>` : ` <span class="skill-meta">nobody yet</span>`}</div>
+    ${earlier ? `<div class="skill-vers">Earlier versions: ${earlier}${skillShow ? ` <button type="button" class="secondary" data-ver="0">Back to current</button>` : ""}</div>` : ""}
+  </div>`;
+}
+function skillRender() {
+  $("skill-empty").hidden = SKILLS.length > 0;
+  const had = document.activeElement?.closest?.(".skill-row")?.dataset.skill;   // keep keyboard focus across the redraw
+  $("skill-list").innerHTML = SKILLS.map((k) => {
+    const open = skillOpen === k.name;
+    return `<div class="st-card skill-row" tabindex="0" role="button" aria-expanded="${open}" data-skill="${esc(k.name)}">
+      <div class="skill-top"><b>${esc(k.name)}</b><span class="skill-meta">v${esc(k.version)}</span>
+        <span class="skill-meta">${esc(skillDate(k.saved_at))}</span><span class="skill-meta">${esc(k.saved_by || "")}</span></div>
+      <div>${esc(k.when_to_use)}</div>${open ? skillBody(k) : ""}</div>`;
+  }).join("");
+  if (had) document.querySelector(`.skill-row[data-skill="${CSS.escape(had)}"]`)?.focus();
+}
+$("skill-list").addEventListener("click", (e) => {
+  const row = e.target.closest(".skill-row");
+  if (!row) return;
+  const v = e.target.closest("[data-ver]");
+  if (v) return skillToggle(row.dataset.skill, +v.dataset.ver, true);
+  if (!e.target.closest(".skill-body")) skillToggle(row.dataset.skill);
+});
+$("skill-list").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".skill-row");
+  if (!row || e.target !== row && !(e.key === "Escape")) return;
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); skillToggle(row.dataset.skill); }
+  else if (e.key === "Escape" && skillOpen) { skillOpen = null; skillRender(); row.focus(); }
+});
+
 window.addEventListener("resize", () => {
   if (!kg || $("tab-knowledge").hidden) return;
   kg.w = $("kg-svg").clientWidth || kg.w; kg.h = $("kg-svg").clientHeight || kg.h;
@@ -4571,6 +4639,7 @@ function connectSSE() {
     // Đồng hồ vá tại chỗ, KHÔNG refresh (xem meterLive).
     if (ev && ev.type === "meter") return meterLive(ev);
     if (ev && ev.type === "plan_usage") return renderPlan(ev.plan);
+    if (ev && ev.type === "library") { if (!$("tab-knowledge").hidden) skillLoad().catch((e) => console.error(e)); return; }
     if (ev && ev.type === "run_event") { appendLiveEvent(ev); teamLive(ev); }  // live, không refetch
     if (ev && ev.type === "team" && selSid && INSP_TEAM && INSP_TEAM.sid === selSid) inspTeamLoad(selSid, true);
     // run_event là từng bước của run, chỉ drawer cần (đã append ở trên). Refresh theo nó là 6

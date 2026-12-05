@@ -6319,6 +6319,17 @@ def build_app():
     async def api_library(request: Request):
         """Read-only: the library's skills, each with every agent's latest take/decline."""
         import library
+        name = request.query_params.get("name")
+        if name is not None:   # one skill: full text, sources and an earlier version's text
+            try:
+                version = int(request.query_params.get("version") or 0)
+            except ValueError:
+                return JSONResponse({"error": "version must be a number"}, status_code=400)
+            res = library.read(DB_DIR / "library", name, version)
+            if res.get("error"):
+                return JSONResponse(res, status_code=404)
+            versions = sorted(int(d.name) for d in (DB_DIR / "library" / name / "versions").glob("[0-9]*") if d.is_dir())
+            return JSONResponse({**res, "versions": versions})
         uses = library_uses()
         return JSONResponse({"skills": [{**sk, "uses": uses.get(sk["name"], [])}
                                         for sk in library.list_skills(DB_DIR / "library")]})
