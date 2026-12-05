@@ -494,6 +494,25 @@ async def main():
     check("i) the director's spawn_subagent works again after the run", r.startswith("Sub-agent st_"), r)
     team.cancel(r.split()[1])
 
+    # The Team tab's director filter: a role's sub-tasks count as its run's director's, not a "removed agent"
+    now = so._now()
+    for sid, did in (("st_peer0001", "peer-1"), ("st_orph0001", "gone-1")):
+        team._exec("INSERT INTO subtasks (id, workspace_id, director_id, kind, playbook, status, created_at, "
+                   "updated_at) VALUES (?, ?, ?, 'subagent', 'investigate', 'passed', ?, ?)", (sid, WS, did, now, now))
+    roles = {r["id"] for r in team._rows("SELECT id FROM sessions WHERE team_role = 'role'")}
+    page = lambda did: team.overview(WS, team.parse_page({"filter": "all", "sub_limit": "200", "director_id": did}))
+    givers = page("")["givers"]
+    check("i) Team givers: the role's director, the other director and a deleted giver, no role session",
+          sorted(givers) == ["dir-1", "gone-1", "peer-1"] and not roles & set(givers), givers)
+    mine, peer = page("dir-1"), page("peer-1")
+    ids = [s["id"] for s in mine["subtasks"]]
+    check("i) filtering by the director shows its role's sub-task, counted",
+          a["id"] in ids and mine["counts"]["total"] == mine["stats"]["total"] == len(ids)
+          and not mine["subtasks_more"], (ids, mine["counts"]))
+    check("i) filtering by another director does not",
+          [s["id"] for s in peer["subtasks"]] == ["st_peer0001"] and peer["counts"]["total"] == 1,
+          [s["id"] for s in peer["subtasks"]])
+
     # cancel / stop / director removal cancel the role's active sub-agents
     async def hold(session):
         r = await signal_mcp.spawn_subagent(from_role=session["name"], playbook="feature", brief="hold",

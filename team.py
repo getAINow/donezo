@@ -1579,10 +1579,16 @@ def _subtask_page(workspace_id, sessions, page):
     hàng số liệu hiện tổng thật, không phải số card đã nạp."""
     q = ",".join("?" * len(ACTIVE))
     base, args = "workspace_id = ? AND kind NOT IN ('reflect', 'scout')", [workspace_id]
-    givers = [r["director_id"] for r in _rows(f"SELECT DISTINCT director_id FROM subtasks WHERE {base}",
-                                               tuple(args))]
+    # A workflow role (team_role 'role', parent_id = its run's director) gives sub-tasks for that director:
+    # list the director, not the role; a role whose director is gone is left out.
+    givers = [r["g"] for r in _rows(
+        f"SELECT DISTINCT CASE WHEN s.team_role = 'role' THEN s.parent_id ELSE t.director_id END g "
+        f"FROM (SELECT director_id FROM subtasks WHERE {base}) t LEFT JOIN sessions s ON s.id = t.director_id "
+        f"WHERE s.team_role IS NOT 'role' OR s.parent_id IN (SELECT id FROM sessions)", tuple(args))]
     if page["director_id"]:
-        base, args = base + " AND director_id = ?", [*args, page["director_id"]]
+        base += (" AND (director_id = ? OR director_id IN "
+                 "(SELECT id FROM sessions WHERE team_role = 'role' AND parent_id = ?))")
+        args = [*args, page["director_id"], page["director_id"]]
     where, wargs = base, list(args)
     if page["filter"] == "failed":
         where += " AND status = 'failed'"
