@@ -374,18 +374,17 @@ check("the find box and Studio stay gone", gaps,
       "both were removed on purpose; plugins will bring such features back, not leftovers")
 
 # 19 · Dismiss gọi route discard, mà có worktree thì discard xoá luôn nhánh: chỉ hàng không có worktree
-# mới được có nút này. Hàng đang kiểm lại nằm chung homeInbox: một nguồn cho danh sách, badge, nhãn card.
+# mới được có nút này.
 gaps = set()
 row = re.search(r"(.{0,80})<button[^>]*/discard'\)\">Dismiss</button>", JS)
 if not row or "!t.worktree" not in row.group(1):
     gaps.add("the Home row's Dismiss must be guarded by !t.worktree")
-inbox = JS[JS.index("function homeRows()"):][:400]
-if "t.rechecking" not in inbox:
-    gaps.add("homeInbox must keep a row that is being rechecked")
-if '"Rechecking sub-agent"' not in JS or '"Reflect failed"' not in JS:
-    gaps.add("the row titles Rechecking sub-agent and Reflect failed")
-check("Home offers Dismiss only with no worktree, and keeps a row during a recheck", gaps,
-      "Discard on a worktree row deletes a branch; a row vanishing mid-check looks solved")
+if '"Reflect failed"' not in JS:
+    gaps.add("the row title Reflect failed")
+check("Home offers Dismiss only with no worktree", gaps,
+      "Discard on a worktree row deletes a branch")
+check("the Verify again button is gone", {w for w in ("Verify again", "teamReverify") if w in JS},
+      "app.js must not offer Verify again")
 
 # 20 · Spawn chạy lâu và server chỉ thấy trùng tên sau khi request đầu đăng ký xong: nút còn bấm được
 # trong lúc chờ là tạo được hai agent cùng tên.

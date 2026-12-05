@@ -122,8 +122,7 @@ def migrate(conn):
             discarded INTEGER NOT NULL DEFAULT 0,     -- worktree + nhánh đã dọn
             run_key TEXT NOT NULL DEFAULT '',         -- khoá của phiên đang được phép nộp phán quyết/đề xuất
             guard TEXT NOT NULL DEFAULT '',           -- ảnh chụp git status trước một lượt CHỈ ĐỌC
-            max_attempts INTEGER NOT NULL DEFAULT 0,  -- 0 = MAX_ATTEMPTS; "kiểm lại" đặt = attempts+1
-            rechecking INTEGER NOT NULL DEFAULT 0,    -- 1 = đang "kiểm lại" một việc đã failed: vẫn nằm trong inbox
+            max_attempts INTEGER NOT NULL DEFAULT 0,  -- 0 = MAX_ATTEMPTS
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             ended_at TEXT NOT NULL DEFAULT ''
@@ -176,7 +175,6 @@ def migrate(conn):
     tcols = [r[1] for r in conn.execute("PRAGMA table_info(subtasks)").fetchall()]
     for col, ddl in (("run_key", "TEXT NOT NULL DEFAULT ''"), ("guard", "TEXT NOT NULL DEFAULT ''"),
                      ("max_attempts", "INTEGER NOT NULL DEFAULT 0"),
-                     ("rechecking", "INTEGER NOT NULL DEFAULT 0"),
                      # effort_start: mức lúc giao; effort: mức hiện tại (nâng sau mỗi FAIL)
                      ("effort_start", "TEXT NOT NULL DEFAULT ''"), ("effort", "TEXT NOT NULL DEFAULT ''"),
                      # cleaned: sweep_merged gỡ worktree + nhánh vì đã merge (discarded = người dùng bỏ)
@@ -478,7 +476,7 @@ def sweep_merged():
                         f"AND worktree != '' AND status NOT IN ({q})", ACTIVE):
             if not _sweepable(st):
                 continue
-            # Trạng thái có thể đã đổi trong lúc chạy git (vd Verify again): chỉ dọn nếu vẫn đã xong.
+            # Trạng thái có thể đã đổi trong lúc chạy git (vd người dùng bấm Cancel/Discard): chỉ dọn nếu vẫn đã xong.
             if _update(st["id"], _from=(st["status"],), cleaned=1) is None:
                 continue
             remove_worktree(st, delete_branch=True)
@@ -1172,7 +1170,7 @@ def list_for_director(director_id):
     return out
 
 
-# ─── Huỷ / kiểm lại / dọn ────────────────────────────────────────────────────
+# ─── Huỷ / dọn ────────────────────────────────────────────────────
 
 def _kill(session_id):
     so = _so()
@@ -1205,27 +1203,6 @@ def cancel(st_id, by_user=False):
                     f"by the user from the dashboard. Do not reply to this.")
     so.publish({"type": "team", "subtask": st_id, "status": "cancelled",
                 "workspace_id": st["workspace_id"]})
-    return {"ok": True}
-
-
-async def reverify(st_id):
-    st = get_subtask(st_id)
-    if not st:
-        return {"error": "not found"}
-    if st["status"] not in ("failed", "passed") or st["kind"] in QUIET_KINDS or not st["session_id"]:
-        return {"error": "only a finished subtask can be verified again"}
-    if st["discarded"] or st["cleaned"]:
-        return {"error": "its worktree was discarded" if st["discarded"] else "it was merged and cleaned up"}
-    # Một lần kiểm thêm: hạn mức = số lần đã trượt + 1, số lần trượt THẬT giữ nguyên trong thông báo.
-    # Chuyển trạng thái NGAY (có _from) để bấm hai lần không đẻ hai verifier.
-    if _update(st_id, _from=("failed", "passed"), status="fixing", ended_at="", reason="",
-               max_attempts=st["attempts"] + 1, rechecking=int(st["status"] == "failed")) is None:
-        return {"error": "it is already being handled"}
-    if st["worktree"]:
-        sha = await asyncio.to_thread(commit_leftovers, st["worktree"],
-                                      f"{st_id}: changes made before re-verification")
-        _update(st_id, head_sha=sha)
-    _spawn_bg(_start_verifier(get_subtask(st_id), _from=("fixing",)), st_id)
     return {"ok": True}
 
 
@@ -1272,8 +1249,7 @@ def reconcile():
         elif st["status"] == "verifying" and not live:
             redo.append(st["id"])
         elif not live:
-            _fail(st, "the orchestrator restarted while it was running — use Verify again or "
-                      "delegate it again")
+            _fail(st, "the orchestrator restarted while it was running — delegate it again")
     for st_id in redo:
         _spawn_bg(_start_verifier(get_subtask(st_id)), st_id)
     if redo:
@@ -1569,7 +1545,7 @@ def _items(subs, sessions):
             **{k: st[k] for k in ("id", "director_id", "session_id", "verifier_id", "kind",
                                   "playbook", "title", "brief", "done_when", "model", "effort_start", "effort", "status",
                                   "attempts", "branch", "worktree", "head_sha", "base_sha", "reason",
-                                  "report", "target", "discarded", "cleaned", "rechecking", "created_at",
+                                  "report", "target", "discarded", "cleaned", "created_at",
                                   "updated_at", "ended_at")},
             "verdict": v, "session_name": (sessions.get(st["session_id"]) or {}).get("name", ""),
             "verifier_name": (sessions.get(st["verifier_id"]) or {}).get("name", ""),
@@ -1774,9 +1750,6 @@ def routes():
         w = workflow.get(request.path_params["director"], request.path_params["name"])
         return reply({"error": "not found"} if not w else w)
 
-    async def api_reverify(request: Request):
-        return reply(await reverify(request.path_params["st"]))
-
     async def api_discard(request: Request):
         return reply(await asyncio.to_thread(discard, request.path_params["st"]))
 
@@ -1817,7 +1790,6 @@ def routes():
         Route("/api/team/director/{sid}", api_director),
         Route("/api/team/spawn", api_spawn, methods=["POST"]),
         Route("/api/team/subtasks/{st}/cancel", api_cancel, methods=["POST"]),
-        Route("/api/team/subtasks/{st}/reverify", api_reverify, methods=["POST"]),
         Route("/api/team/subtasks/{st}/discard", api_discard, methods=["POST"]),
         Route("/api/team/subtasks/{st}/diff", api_diff),
         Route("/api/workflows/runs/{run}/cancel", api_wf_cancel, methods=["POST"]),

@@ -470,7 +470,7 @@ async def case_sweep():
           str(there(dirty)))
     check("sweep d) running / verifying tasks are kept", all(there(x) == (True, True, 0) for x in active.values()),
           str({k: there(v) for k, v in active.items()}))
-    check("sweep b) a task with no commits of its own is kept (Verify again still works)",
+    check("sweep b) a task with no commits of its own is kept",
           there(empty) == (True, True, 0), str(there(empty)))
     nb = team.get_subtask(no_wt)
     check("sweep b) a row with a branch but no worktree is not marked cleaned, its branch stays",
@@ -856,16 +856,6 @@ async def main():
           team.get_subtask("st_aaaaaaa2")["status"] == "passed",
           team.get_subtask("st_aaaaaaa2")["status"])
 
-    before = team.get_subtask(st3)["attempts"]
-    VERIFY_PLAN[st3] = ["PASS"]
-    r1 = await team.reverify(st3)
-    r2 = await team.reverify(st3)
-    await drain()
-    st = team.get_subtask(st3)
-    check("Verify again runs one extra check and keeps the real failure count",
-          r1.get("ok") and st["status"] == "passed" and st["attempts"] == before, f"{st['status']} {st['attempts']}")
-    check("clicking Verify again twice does not start two verifiers", "error" in r2, str(r2))
-
     # ── A team session's own SKILL is not "a change" ─────────────────────────
     # Every case gets a BRAND-NEW repo: the exclude is per repo, so a case sharing one passes on
     # the strength of whichever case wrote the exclude first.
@@ -955,38 +945,6 @@ async def main():
           and gone["discarded"] == 1 and (repo / "app.py").exists() and not team.is_dirty(str(repo)),
           f"{st['reason']} {res}")
 
-    # ── Verify again keeps a failed row in the inbox; a passed one stays out ──
-    r = team.spawn_subagent("dir-1", "feature", "x", "y", title="recheck")
-    rc = r["id"]
-    BUILD_PLAN[rc] = ["crash"]
-    await drain()
-    await team.reverify(rc)
-    item = next(x for x in team.overview(WS)["subtasks"] if x["id"] == rc)
-    check("Verify again on a FAILED card marks it rechecking, and the dashboard can see that",
-          item["status"] in ("fixing", "verifying") and item.get("rechecking") == 1, str(item.get("rechecking")))
-    VERIFY_PLAN[rc] = ["PASS"]
-    await drain()
-    st = team.get_subtask(rc)
-    await team.reverify(rc)
-    check("Verify again on a PASSED card does not", st["status"] == "passed"
-          and team.get_subtask(rc).get("rechecking") == 0, str(team.get_subtask(rc).get("rechecking")))
-    await drain()
-
-    conn = so._conn()
-    cols = [c[1] for c in conn.execute("PRAGMA table_info(subtasks)")]
-    n = conn.execute("SELECT COUNT(*) FROM subtasks").fetchone()[0]
-    if "rechecking" in cols:
-        conn.execute("ALTER TABLE subtasks DROP COLUMN rechecking")
-        conn.commit()
-    conn.close()
-    so.init_db()
-    conn = so._conn()
-    now_cols = [c[1] for c in conn.execute("PRAGMA table_info(subtasks)")]
-    kept = conn.execute("SELECT COUNT(*) FROM subtasks").fetchone()[0]
-    conn.close()
-    check("a database from before the rechecking column gets it, and keeps its rows",
-          "rechecking" in cols and "rechecking" in now_cols and kept == n, str(now_cols))
-
     # ── a–f: Opus 5.5 pinned, effort per task, step-up on FAIL, learned start ─
     # Own workspace: the learned start reads this workspace's history, so the cases above (which
     # stepped up plenty) must not leak into it. Each case runs on its own so a crash in one (on
@@ -1050,6 +1008,8 @@ async def main():
         check("agents cannot take a team name", r.status_code == 400, r.text)
         r = await c.post("/api/team/models", json={"workspace_id": WS, "roles": {"verify": "agy"}})
         check("there is no per-role model route any more", r.status_code in (404, 405), str(r.status_code))
+        r = await c.post("/api/team/subtasks/st_x/reverify")
+        check("the reverify route is gone", r.status_code in (404, 405), str(r.status_code))
         r = await c.get("/api/team", params={"workspace_id": WS})
         check("the team state names the fixed model and the learned start per playbook, not model roles",
               r.json().get("team_model") == "claude-opus-5-5" and "models" not in r.json()

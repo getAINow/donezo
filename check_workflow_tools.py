@@ -240,16 +240,6 @@ async def main():
           len(paths) == 2 and all(ok), str(paths))
     check("a) the server's token is in no argv", not any(TOKEN in " ".join(c["argv"]) for c in CALLS))
 
-    # "Verify again" after the run ended: same verifier list.
-    res = await team.reverify(st["id"])
-    await drain()
-    st2 = team.get_subtask(st["id"])
-    check("b) verify again after the run ended ran a new verifier",
-          res.get("ok") and st2["verifier_id"] != st["verifier_id"] and st2["status"] == "passed",
-          f"{res} {st2['status']}")
-    limited("b) the later verifier", calls_of(st2["verifier_id"]), ver_allowed,
-            ["Read", "Grep", "Glob", "Bash", "Edit"], True)
-
     # tools: [] → exactly the role basics; Bash(git *), not the full shell.
     run = await run_wf("dir-1", "wb", [])
     limited("c) role with no tools", calls_of(run["session_id"]), ROLE_BASE, ["Read", "Grep", "Glob", "Bash"], False)
