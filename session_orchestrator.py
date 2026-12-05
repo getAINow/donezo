@@ -3272,26 +3272,37 @@ def _maybe_bootstrap_skill(session, eng_name):
     print(f"[orchestrator] bootstrap SKILL vai '{name}' (cwd={cwd}) → đã xếp hàng signal", flush=True)
 
 
-def _maybe_offer_library(session, template):
-    """A new agent made from the director/agent template is shown the skill library and decides per
-    skill. Sent as a queued message, not inside the `claude -p` / `agy` init prompt: the session is
-    registered only after that init turn, so library_take would be refused there."""
-    if template not in ("director", "agent"):
-        return
+# Agents api_spawn is creating from a role template: (workspace, name) -> a stand-in session. The first
+# prompt runs before the session is registered (its id comes out of that turn), so the library tools
+# find the caller here during that turn; api_spawn moves its library_uses rows to the real id after.
+_SPAWNING = {}
+
+
+def spawning_session(name, workspace_id=""):
+    found = [v for (ws, n), v in _SPAWNING.items() if n == name and (not workspace_id or ws == workspace_id)]
+    return found[0] if len(found) == 1 else None
+
+
+def _library_offer(name, workspace_id):
+    """First-prompt section for a new agent made from the director/agent template; '' when the
+    library is empty (the prompt stays as before)."""
+    me = _SPAWNING.get((workspace_id or DEFAULT_WORKSPACE, name))
+    if not me or me["template"] not in ("director", "agent"):
+        return ""
     import library
     skills = library.list_skills(DB_DIR / "library")
     if not skills:
-        return
-    name, ws = session["name"], session.get("workspace_id") or DEFAULT_WORKSPACE
-    args = f'from_role="{name}"' + (f', workspace_id="{ws}"' if ws != DEFAULT_WORKSPACE else "")
-    lines = "\n".join(f"- {s['name']} (v{s['version']}): {' '.join(s['when_to_use'].split())}" for s in skills)
-    enqueue_signal(session["id"], f"""[SKILL LIBRARY — new agent, one time]
-The skill library shared by every workspace on this computer:
+        return ""
+    args = f'from_role="{name}"' + (f', workspace_id="{me["workspace_id"]}"'
+                                    if me["workspace_id"] != DEFAULT_WORKSPACE else "")
+    lines = "\n".join(f"- {sk['name']} (v{sk['version']}): {' '.join(sk['when_to_use'].split())}" for sk in skills)
+    return f"""
+
+[SKILL LIBRARY] The skill library shared by every workspace on this computer:
 {lines}
 
 For each skill decide now: library_read it if the line fits your job, then library_take(name) or library_decline(name, reason). Take only what fits this project; decline the rest in one line.
-Call them with {args}. A taken skill is written into your playbook under "Library skills".
-Do not call send_signal in this turn.""", workspace_id=ws)
+Call them with {args}. A taken skill is written into your playbook under "Library skills". Then answer 'ready'."""
 
 
 def _build_init_prompt(name, init_prompt, workspace_id):
@@ -3306,7 +3317,7 @@ def _build_init_prompt(name, init_prompt, workspace_id):
     if bool(workspace_id) and workspace_id != DEFAULT_WORKSPACE:
         prompt += (f"\n\nBạn thuộc workspace '{workspace_id}'. Khi gọi tool signal "
                    f"(send_signal/compact_context), luôn truyền workspace_id='{workspace_id}'.")
-    return prompt
+    return prompt + _library_offer(name, workspace_id)
 
 
 # Id phiên đi THẲNG vào glob (và vào argv của CLI), nên phải chặn ở đây: chỉ chữ-số-._- .
@@ -6014,12 +6025,28 @@ def build_app():
                                               "so its sub-agents can work in their own copies. "
                                               f"'{folder}' has none yet.",
                                      "needs_git": True, "cwd": folder}, status_code=400)
+        key = (wid, body["name"].strip())
+        pending = {"id": f"spawning-{uuid.uuid4().hex}", "name": key[1], "workspace_id": wid, "template": tpl_name,
+                   "cwd": body.get("cwd", "") or (workspace_root(wid) if wid != DEFAULT_WORKSPACE else "")}
+        if skill and not fe_prompt:
+            _SPAWNING[key] = pending
         # engine.spawn: cwd truyền vào giữ nguyên; rỗng thì tự về thư mục workspace (≠ default).
-        res = await engine_for(eng_name).spawn(
-            body["name"], project=body.get("project", ""), cwd=body.get("cwd", ""),
-            allowed_tools=body.get("allowed_tools", []), permission_mode=body.get("permission_mode", ""),
-            init_prompt=fe_prompt, skill=skill, model=body.get("model", ""),
-            effort=body.get("effort", ""), workspace_id=wid)
+        try:
+            res = await engine_for(eng_name).spawn(
+                body["name"], project=body.get("project", ""), cwd=body.get("cwd", ""),
+                allowed_tools=body.get("allowed_tools", []), permission_mode=body.get("permission_mode", ""),
+                init_prompt=fe_prompt, skill=skill, model=body.get("model", ""),
+                effort=body.get("effort", ""), workspace_id=wid)
+        finally:
+            _SPAWNING.pop(key, None)
+        if skill and not fe_prompt:
+            conn = _conn()
+            if res and not res.get("error"):
+                conn.execute("UPDATE library_uses SET session_id = ? WHERE session_id = ?", (res["id"], pending["id"]))
+            else:
+                conn.execute("DELETE FROM library_uses WHERE session_id = ?", (pending["id"],))
+            conn.commit()
+            conn.close()
         if res and res.get("error"):
             return JSONResponse(res, status_code=500)
         if skill and not fe_prompt:
@@ -6029,7 +6056,6 @@ def build_app():
         # Signal one-time nhờ agent tự điền SKILL từ cwd. Chỉ XẾP HÀNG — run_loop nhặt chạy nền,
         # spawn trả về ngay (bootstrap là một run CLI đầy đủ, chặn ở đây là treo cả UI).
         _maybe_bootstrap_skill(res, eng_name)
-        _maybe_offer_library(res, res.get("template"))
         return JSONResponse(res)
 
     async def api_git_setup(request: Request):

@@ -306,37 +306,97 @@ async def spawn(c, name, cwd=PROJ, **body):
     return r
 
 
+FIRST = {}    # name -> the first prompt its CLI received
+TODAY = ("Bạn là agent '{name}' trong hệ thống multi-agent được điều phối. Trả lời ngắn gọn 'ready'.\n\n"
+         "Bạn thuộc workspace '{ws}'. Khi gọi tool signal (send_signal/compact_context), luôn truyền "
+         "workspace_id='{ws}'.")    # _build_init_prompt on the parent commit, for a template spawn in a workspace
+
+
+async def init_turn(name):
+    """What a new agent does in its first turn, before it is registered: decide on the offered skills."""
+    if name == "init-agent":
+        FIRST["init-agent took"] = await signal_mcp.library_take(from_role=name, name="debug-loop",
+                                                                 workspace_id=WS1)
+        FIRST["init-agent declined"] = await signal_mcp.library_decline(from_role=name, name="after-restart",
+                                                                        reason="Not for this project.")
+
+
+class FakeClaude:
+    """The `claude -p` of spawn_session: keeps the prompt from stdin, runs the agent's turn, returns an id."""
+    returncode = 0
+
+    async def communicate(self, input=b""):
+        import re
+        import uuid
+        prompt = input.decode("utf-8")
+        name = re.match(r"Bạn là agent '([^']+)'", prompt).group(1)
+        FIRST[name] = prompt
+        await init_turn(name)
+        return json.dumps({"session_id": str(uuid.uuid4())}).encode(), b""
+
+
+async def fake_agy_exec(cmd, cwd, *a, **kw):
+    prompt = next(x for x in cmd if x.startswith("--prompt=")).removeprefix("--prompt=")
+    FIRST["agy-agent"] = prompt
+    return {"ok": True, "result": "ready", "session_id": "agy-conv-1", "tokens": 0,
+            "raw": {"conversation_id": "agy-conv-1"}}
+
+
 async def case_h():
+    """Through the real spawn route with the CLIs faked at the process boundary (not a dry run)."""
     repo = TMP / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"],
                    cwd=repo, check=True)
-    async with client() as c:
-        await spawn(c, "new-agent", template="agent")
-        await spawn(c, "new-dir", cwd=repo, template="director")
-        await spawn(c, "scout-2", template="surveyor")
-        await spawn(c, "custom-1", init_prompt="You are custom-1. Do the custom job.")
-        hidden = LIB.with_name("library-aside")
-        LIB.rename(hidden)
-        try:
-            await spawn(c, "late-agent", template="agent")
-        finally:
-            hidden.rename(LIB)
-    for name in ("new-agent", "new-dir"):
-        msgs = queued(NEW[name].get("id"))
-        offer = [m for m in msgs if m.startswith("[SKILL LIBRARY")]
-        check(f"h) {name} (template {NEW[name].get('template')}) is offered the library once, after its bootstrap",
-              len(offer) == 1 and msgs[-1] == offer[0] and "- debug-loop (v3): When a bug comes back after a fix." in offer[0]
-              and "- after-restart (v1): When." in offer[0] and OFFER in offer[0]
-              and f'from_role="{name}", workspace_id="{WS1}"' in offer[0], str(msgs)[-600:])
+
+    async def fake_exec(*argv, **kw):
+        return FakeClaude()
+    saved = (so.DRY_RUN, so.asyncio.create_subprocess_exec, so._agy_exec)
+    so.DRY_RUN, so.asyncio.create_subprocess_exec, so._agy_exec = False, fake_exec, fake_agy_exec
+    try:
+        async with client() as c:
+            await spawn(c, "new-agent", template="agent")
+            await spawn(c, "new-dir", cwd=repo, template="director")
+            await spawn(c, "agy-agent", template="agent", model="agy")
+            await spawn(c, "init-agent", template="agent")
+            await spawn(c, "scout-2", template="surveyor")
+            await spawn(c, "custom-1", init_prompt="Bạn là agent 'custom-1'. Do the custom job.")
+            hidden = LIB.with_name("library-aside")
+            LIB.rename(hidden)
+            try:
+                await spawn(c, "late-agent", template="agent")
+            finally:
+                hidden.rename(LIB)
+    finally:
+        so.DRY_RUN, so.asyncio.create_subprocess_exec, so._agy_exec = saved
+    for name in ("new-agent", "new-dir", "agy-agent"):
+        first = FIRST.get(name, "")
+        check(f"h) {name} ({NEW[name].get('template')}, {NEW[name].get('engine')}): its first prompt lists the library",
+              first.startswith(TODAY.format(name=name, ws=WS1)) and "[SKILL LIBRARY]" in first
+              and "- debug-loop (v3): When a bug comes back after a fix." in first
+              and "- after-restart (v1): When." in first and OFFER in first
+              and f'from_role="{name}", workspace_id="{WS1}"' in first, first[-700:])
+        check(f"h) {name}: no extra queued message for the library",
+              not any("SKILL LIBRARY" in m for m in queued(NEW[name].get("id"))), str(queued(NEW[name].get("id")))[-300:])
     for name in ("scout-2", "custom-1"):
         check(f"h) {name} (template {NEW[name].get('template', '')!r}) gets no library list",
-              not any("SKILL LIBRARY" in m or "debug-loop" in m for m in queued(NEW[name].get("id"))),
-              str(queued(NEW[name].get("id")))[:300])
-    late = NEW["late-agent"]
-    check("h) with an empty library a new agent gets exactly today's messages (the bootstrap only)",
-          queued(late.get("id")) == [so._bootstrap_skill_msg("late-agent", str(PROJ))], str(queued(late.get("id")))[:300])
+              name in FIRST and "SKILL LIBRARY" not in FIRST[name] and "debug-loop" not in FIRST[name]
+              and not any("debug-loop" in m for m in queued(NEW[name].get("id"))), FIRST.get(name, "")[-300:])
+    check("h) with an empty library the first prompt equals today's, byte for byte",
+          FIRST.get("late-agent") == TODAY.format(name="late-agent", ws=WS1), repr(FIRST.get("late-agent")))
+    sid = NEW["init-agent"].get("id")
+    pb = texts("init-agent")
+    uses = {u["skill"]: u for us in so.library_uses().values() for u in us if u["agent"] == "init-agent"}
+    check("h) inside its first turn (not yet registered) the agent can take and decline",
+          FIRST.get("init-agent took", "").startswith("Took skill 'debug-loop' version 3")
+          and FIRST.get("init-agent declined", "").startswith("Declined skill 'after-restart'")
+          and all(block_ok(t, "debug-loop", 3) and "library:after-restart" not in t for t in pb),
+          f"{FIRST.get('init-agent took')} / {FIRST.get('init-agent declined')}")
+    check("h) those decisions are recorded under the agent's real session id",
+          {k: (u["session_id"], u["action"]) for k, u in uses.items()}
+          == {"debug-loop": (sid, "take"), "after-restart": (sid, "decline")} and not so.spawning_session("init-agent"),
+          str(uses))
 
 
 def block_ok(text, name, version):
@@ -407,7 +467,8 @@ async def case_i():
     check("i) GET /api/library lists skills with who took or declined them; no write route",
           r.status_code == 200 and dl.get("version") == 4 and dl.get("when_to_use")
           and {(u["agent"], u["action"], u["reason"]) for u in dl.get("uses", [])}
-          == {("new-agent", "decline", "Not my job here."), ("new-dir", "take", "")} and w.status_code == 405,
+          == {("new-agent", "decline", "Not my job here."), ("new-dir", "take", ""), ("init-agent", "take", "")}
+          and w.status_code == 405,
           f"{r.text[:400]} {w.status_code}")
 
 

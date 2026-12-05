@@ -584,8 +584,12 @@ async def board_sync(from_role: str, workspace_id: str = ""):
 # ─── Skill library (library.py): one per computer, written only by the surveyor ─────────────
 
 def _library_caller(from_role: str, workspace_id: str = ""):
-    """(library root, your session, error). Team sessions have no library."""
+    """(library root, your session, error). Team sessions have no library. A new agent's first turn
+    runs before it is registered: it is found among the sessions api_spawn is creating."""
     orch, me, err = _caller(from_role, workspace_id)
+    if err and orch:
+        me = orch.spawning_session(from_role, workspace_id)
+        err = "" if me else err
     if err:
         return None, None, err
     import team
