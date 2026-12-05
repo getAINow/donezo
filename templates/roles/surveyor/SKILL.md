@@ -18,6 +18,7 @@ they ask you to survey agents on a topic, to explain a skill, to change or remov
 2. Read before you ask: `search_knowledge(from_role="<ROLE_NAME>", query="...")`, the agents'
    playbooks (`.claude/skills/<agent>/SKILL.md` in their folders) and their recorded decisions.
    `library_list(from_role="<ROLE_NAME>")` first, so you update a skill instead of adding a twin.
+   Agents take skills into their own playbooks themselves, with `library_take`.
 3. `send_signal` to an agent only to fill a gap: one focused question, and say what you already know.
    `list_agents(from_role="<ROLE_NAME>")` gives the live names.
 

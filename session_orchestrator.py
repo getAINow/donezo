@@ -366,6 +366,18 @@ def init_db():
             resume_id TEXT NOT NULL DEFAULT '',
             removed_at TEXT NOT NULL
         );
+        -- Library skills an agent took into its playbook or declined (signal_mcp library_take/decline).
+        CREATE TABLE IF NOT EXISTS library_uses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace_id TEXT NOT NULL DEFAULT 'default',
+            session_id TEXT NOT NULL,
+            agent TEXT NOT NULL,
+            skill TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 0,
+            action TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            ts TEXT NOT NULL
+        );
     """)
     _drop_boards(conn)
     # migrate: thêm cột dry_run cho signals nếu DB cũ chưa có
@@ -764,6 +776,30 @@ def set_session_template(session_id, template):
     conn.execute("UPDATE sessions SET template = ? WHERE id = ?", (template, session_id))
     conn.commit()
     conn.close()
+
+
+def record_library_use(session, skill, version, action, reason=""):
+    conn = _conn()
+    conn.execute("INSERT INTO library_uses (workspace_id, session_id, agent, skill, version, action, reason, ts) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (session.get("workspace_id") or DEFAULT_WORKSPACE, session["id"], session["name"], skill,
+                  version, action, reason, _now()))
+    conn.commit()
+    conn.close()
+
+
+def library_uses():
+    """{skill: [latest take/decline of each agent]}, newest first."""
+    _ensure_db()
+    conn = _conn()
+    rows = conn.execute("SELECT u.workspace_id, u.session_id, u.agent, u.skill, u.version, u.action, u.reason, u.ts "
+                        "FROM library_uses u WHERE u.id = (SELECT MAX(id) FROM library_uses "
+                        "WHERE session_id = u.session_id AND skill = u.skill) ORDER BY u.id DESC").fetchall()
+    conn.close()
+    out = {}
+    for r in rows:
+        out.setdefault(r["skill"], []).append(dict(r))
+    return out
 
 
 def set_session_model(session_id, model):
@@ -3118,7 +3154,7 @@ def _list_skill_templates():
 
 # Template vai mà nút "Update playbook" được phép dùng (playbook chỉ được chép từ template MỘT lần
 # lúc tạo agent; section mới của template sau đó không bao giờ tới agent cũ).
-PLAYBOOK_TEMPLATES = ("director", "agent")
+PLAYBOOK_TEMPLATES = ("director", "agent", "surveyor")
 
 
 def _md_sections(text):
@@ -3236,6 +3272,39 @@ def _maybe_bootstrap_skill(session, eng_name):
     print(f"[orchestrator] bootstrap SKILL vai '{name}' (cwd={cwd}) → đã xếp hàng signal", flush=True)
 
 
+# Agents api_spawn is creating from a role template: (workspace, name) -> a stand-in session. The first
+# prompt runs before the session is registered (its id comes out of that turn), so the library tools
+# find the caller here during that turn; api_spawn moves its library_uses rows to the real id after.
+_SPAWNING = {}
+
+
+def spawning_session(name, workspace_id=""):
+    found = [v for (ws, n), v in _SPAWNING.items() if n == name and (not workspace_id or ws == workspace_id)]
+    return found[0] if len(found) == 1 else None
+
+
+def _library_offer(name, workspace_id):
+    """First-prompt section for a new agent made from the director/agent template; '' when the
+    library is empty (the prompt stays as before)."""
+    me = _SPAWNING.get((workspace_id or DEFAULT_WORKSPACE, name))
+    if not me or me["template"] not in ("director", "agent"):
+        return ""
+    import library
+    skills = library.list_skills(DB_DIR / "library")
+    if not skills:
+        return ""
+    args = f'from_role="{name}"' + (f', workspace_id="{me["workspace_id"]}"'
+                                    if me["workspace_id"] != DEFAULT_WORKSPACE else "")
+    lines = "\n".join(f"- {sk['name']} (v{sk['version']}): {' '.join(sk['when_to_use'].split())}" for sk in skills)
+    return f"""
+
+[SKILL LIBRARY] The skill library shared by every workspace on this computer:
+{lines}
+
+For each skill decide now: library_read it if the line fits your job, then library_take(name) or library_decline(name, reason). Take only what fits this project; decline the rest in one line.
+Call them with {args}. A taken skill is written into your playbook under "Library skills". Then answer 'ready'."""
+
+
 def _build_init_prompt(name, init_prompt, workspace_id):
     """Dựng init/system prompt cho session mới.
 
@@ -3248,7 +3317,7 @@ def _build_init_prompt(name, init_prompt, workspace_id):
     if bool(workspace_id) and workspace_id != DEFAULT_WORKSPACE:
         prompt += (f"\n\nBạn thuộc workspace '{workspace_id}'. Khi gọi tool signal "
                    f"(send_signal/compact_context), luôn truyền workspace_id='{workspace_id}'.")
-    return prompt
+    return prompt + _library_offer(name, workspace_id)
 
 
 # Id phiên đi THẲNG vào glob (và vào argv của CLI), nên phải chặn ở đây: chỉ chữ-số-._- .
@@ -5956,12 +6025,28 @@ def build_app():
                                               "so its sub-agents can work in their own copies. "
                                               f"'{folder}' has none yet.",
                                      "needs_git": True, "cwd": folder}, status_code=400)
+        key = (wid, body["name"].strip())
+        pending = {"id": f"spawning-{uuid.uuid4().hex}", "name": key[1], "workspace_id": wid, "template": tpl_name,
+                   "cwd": body.get("cwd", "") or (workspace_root(wid) if wid != DEFAULT_WORKSPACE else "")}
+        if skill and not fe_prompt:
+            _SPAWNING[key] = pending
         # engine.spawn: cwd truyền vào giữ nguyên; rỗng thì tự về thư mục workspace (≠ default).
-        res = await engine_for(eng_name).spawn(
-            body["name"], project=body.get("project", ""), cwd=body.get("cwd", ""),
-            allowed_tools=body.get("allowed_tools", []), permission_mode=body.get("permission_mode", ""),
-            init_prompt=fe_prompt, skill=skill, model=body.get("model", ""),
-            effort=body.get("effort", ""), workspace_id=wid)
+        try:
+            res = await engine_for(eng_name).spawn(
+                body["name"], project=body.get("project", ""), cwd=body.get("cwd", ""),
+                allowed_tools=body.get("allowed_tools", []), permission_mode=body.get("permission_mode", ""),
+                init_prompt=fe_prompt, skill=skill, model=body.get("model", ""),
+                effort=body.get("effort", ""), workspace_id=wid)
+        finally:
+            _SPAWNING.pop(key, None)
+        if skill and not fe_prompt:
+            conn = _conn()
+            if res and not res.get("error"):
+                conn.execute("UPDATE library_uses SET session_id = ? WHERE session_id = ?", (res["id"], pending["id"]))
+            else:
+                conn.execute("DELETE FROM library_uses WHERE session_id = ?", (pending["id"],))
+            conn.commit()
+            conn.close()
         if res and res.get("error"):
             return JSONResponse(res, status_code=500)
         if skill and not fe_prompt:
@@ -6098,7 +6183,8 @@ def build_app():
             return JSONResponse({"error": "team sessions have generated playbooks — nothing to "
                                           "update from a template"}, status_code=400)
         body = await request.json()
-        tpl_name = body.get("template") or ""
+        # The recorded template wins over the dashboard's pick, so a surveyor is never rewritten as an agent.
+        tpl_name = s.get("template") if s.get("template") in PLAYBOOK_TEMPLATES else body.get("template") or ""
         template = _template_skill(tpl_name) if tpl_name in PLAYBOOK_TEMPLATES else ""
         if not template:
             return JSONResponse({"error": f"unknown template {tpl_name!r} — use one of "
@@ -6107,16 +6193,23 @@ def build_app():
         current = _role_skill(cwd, name)
         if not current.strip():
             return JSONResponse({"error": "this agent has no playbook to update"}, status_code=400)
-        merged, summary = _merge_playbook(current, template, name)
+        import library
+        own, taken = library.split_section(current)   # taken skills are the agent's, kept byte-for-byte
+        merged, summary = _merge_playbook(own, template, name)
+        if taken:
+            merged += "\n" + taken
         out = {"changed": merged != current, "summary": summary, "template": tpl_name,
-               "template_guess": _playbook_template_guess(current)}
+               "template_guess": s.get("template") if s.get("template") in PLAYBOOK_TEMPLATES
+               else _playbook_template_guess(current)}
         if not body.get("apply") or merged == current:
             return JSONResponse(out)
         for root in CLI_SKILL_ROOTS:
             p = _skill_path(cwd, name, root)
             if p.exists():
                 p.with_name("SKILL.md.bak").write_bytes(p.read_bytes())
-        _write_role_skill(cwd, name, merged)
+        # Not _write_role_skill: its <ROLE_NAME> fill would also rewrite a taken library skill's text.
+        for root in CLI_SKILL_ROOTS:
+            library._write(_skill_path(cwd, name, root), merged)
         return JSONResponse({**out, "written": list(_skill_paths(cwd, name).values())})
 
     async def _ws_pty(websocket, argv_for, kind, extra_env=None, on_exit=None):
@@ -6222,6 +6315,13 @@ def build_app():
 
     async def api_skill_templates(request: Request):
         return JSONResponse(_list_skill_templates())
+
+    async def api_library(request: Request):
+        """Read-only: the library's skills, each with every agent's latest take/decline."""
+        import library
+        uses = library_uses()
+        return JSONResponse({"skills": [{**sk, "uses": uses.get(sk["name"], [])}
+                                        for sk in library.list_skills(DB_DIR / "library")]})
 
     # ── MCP servers (xem khối MCP_* ở đầu file) ──────────────────────────────
     async def _body(request):
@@ -7045,6 +7145,7 @@ def build_app():
         WebSocketRoute("/ws/terminal", ws_terminal),
         WebSocketRoute("/ws/editor", ws_editor),
         Route("/api/skills/templates", api_skill_templates),
+        Route("/api/library", api_library),
         Route("/api/tools", api_tools),
         Route("/api/models", api_models),
         Route("/api/mcp", api_mcp),
