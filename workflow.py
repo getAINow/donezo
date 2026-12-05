@@ -1,7 +1,9 @@
 """Workflows: a director's named, ordered list of roles that run one after the other.
 
 Definitions (workflows) and runs (workflow_runs). A run snapshots the steps at start, then runs
-each role as a fresh team session (team_role 'role') in the director's folder. A role ends its
+each role as a fresh team session (team_role 'role') in the run's own git worktree, on branch
+orch/<run id> made from the director's HEAD; [WORKFLOW DONE] hands that branch to the director, who
+alone merges it (a director folder that is not a git repo: roles work in it, as before). A role ends its
 step with finish_step; the run advances when that role's turn ends (after_run), never mid-turn.
 A role is a sub-director: it only reads, delegates to sub-agents (team.spawn_subagent), reviews and
 merges. Its step spans several turns and waits while its sub-agents work or a message to it is
@@ -13,6 +15,7 @@ import json
 import re
 import secrets
 import sqlite3
+from pathlib import Path
 
 import team
 
@@ -63,6 +66,12 @@ def migrate(conn):
             WHERE status = 'running';
         CREATE INDEX IF NOT EXISTS idx_workflow_runs_signal ON workflow_runs(signal_id);
     """)
+    have = [r[1] for r in conn.execute("PRAGMA table_info(workflow_runs)").fetchall()]
+    # The run's own worktree + branch, from base_sha. '' = a run from before them (or no git repo):
+    # its roles work in the director's folder. A resumed run takes them over from the stopped one.
+    for col in ("repo", "branch", "worktree", "base_sha"):
+        if col not in have:
+            conn.execute(f"ALTER TABLE workflow_runs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
 
 
 def _validate(name, purpose, steps):
@@ -188,8 +197,8 @@ def _waiting(run, live=LIVE):
 
 
 def _close_visit(run):
-    """A step visit ends: the role's queued messages are denied, its active sub-agents cancelled and
-    its SKILL folder (in the director's folder) dropped."""
+    """A step visit ends: the role's queued messages are denied, its active sub-agents cancelled, its
+    SKILL folder dropped and whatever it left uncommitted in the run's worktree committed."""
     sid = run["session_id"]
     if not sid:
         return
@@ -198,6 +207,8 @@ def _close_visit(run):
     team.on_session_removed(sid)
     s = team._so().get_session(sid) or {}
     team._drop_skill(s.get("cwd"), s.get("name"))
+    if run["worktree"]:
+        team.commit_leftovers(run["worktree"], f"{run['id']}: uncommitted work at the end of step {run['step'] + 1}")
 
 
 def _update_run(run_id, _from=("running",), **fields):
@@ -228,7 +239,7 @@ def start(ws, director_id, name, job, from_step=1):
     steps = wf["steps"]
     if not isinstance(from_step, int) or not 1 <= from_step <= len(steps):
         return {"error": f"from_step must be between 1 and {len(steps)}."}
-    reports = {}
+    reports, prev = {}, None
     if from_step == 1:
         if not job:
             return {"error": "job must not be empty: say what this run should produce."}
@@ -251,8 +262,48 @@ def start(ws, director_id, name, job, from_step=1):
                     from_step - 1, json.dumps(reports, ensure_ascii=False), now, now))
     except sqlite3.IntegrityError:          # idx_workflow_runs_one: a run started in the meantime
         return {"error": "you already have a running workflow — wait for it or cancel_workflow first."}
+    place = _place(run_id, (team._so().get_session(director_id) or {}).get("cwd") or "", prev)
+    if place is None:
+        team._exec("DELETE FROM workflow_runs WHERE id = ?", (run_id,))
+        return {"error": "could not create a git worktree for the run (see the orchestrator log); nothing ran."}
+    team._exec("UPDATE workflow_runs SET repo = ?, branch = ?, worktree = ?, base_sha = ? WHERE id = ?",
+               (*place, run_id))
     team._spawn_bg(_start_step(run_id))
     return {"id": run_id, "step": from_step, "total": len(steps)}
+
+
+def _place(run_id, cwd, prev):
+    """(repo, branch, worktree, base_sha) of a new run: a resume takes over the earlier run's worktree
+    while it is still there; otherwise a fresh worktree on branch orch/<run id> from the HEAD of the
+    director's folder. Not a git repo → all '' (roles work in the director's folder). None = git failed."""
+    if prev and prev["worktree"] and Path(prev["worktree"]).is_dir() and team._exec_n(
+            "UPDATE workflow_runs SET worktree = '', branch = '' WHERE id = ? AND worktree = ?",
+            (prev["id"], prev["worktree"])):
+        return prev["repo"], prev["branch"], prev["worktree"], prev["base_sha"]
+    repo = team.repo_root(cwd)
+    if not repo:
+        return "", "", "", ""
+    wt, branch, base = team.make_worktree(repo, run_id)
+    return (repo, branch, wt, base) if wt else None
+
+
+def _drop_worktree(run):
+    """Remove the run's worktree and branch (merged, or nothing to merge). Its sub-agents' rows named
+    the run's worktree as their repo: point them at the repo itself so their own sweep still works."""
+    if not team._exec_n("UPDATE workflow_runs SET worktree = '', branch = '' WHERE id = ? AND worktree = ?",
+                        (run["id"], run["worktree"])):
+        return False
+    team.remove_worktree(run, delete_branch=True)
+    team._exec("UPDATE subtasks SET repo = ? WHERE repo = ?", (run["repo"], run["worktree"]))
+    return True
+
+
+def sweep_runs():
+    """team.sweep_merged's part for runs: an ended run whose branch the director merged is cleaned
+    like a merged sub-agent. Unmerged branches stay."""
+    for r in team._rows("SELECT * FROM workflow_runs WHERE status != 'running' AND worktree != ''"):
+        if team._sweepable({**r, "head_sha": ""}) and _drop_worktree(r):
+            print(f"[workflow] cleaned up {r['id']}: {r['branch']} is merged, removed {r['worktree']}", flush=True)
 
 
 def _step_msg(run, sess_name):
@@ -273,6 +324,10 @@ def _step_msg(run, sess_name):
             f'back_to="<earlier role, empty = {steps[i - 1]["role"]}>", report="<findings: what is wrong '
             f'and what it needs>".')
     tools = f" Your sub-agents get these tools: {', '.join(s['tools'])}." if s["tools"] else ""
+    into = (f"this run's branch {run['branch']}, which is checked out in this folder (the run's own "
+            f"worktree; your sub-agents branch from it). Never switch branches here, never touch the main "
+            f"branch or the director's folder: the director reviews and merges this run's branch itself"
+            if run["worktree"] else "the current branch of this folder")
     parts.append(
         f"\n## How you work\nYou are a sub-director. You do no hands-on work yourself and you do not have "
         f"the tools for it: you read files, run git, delegate and review.{tools}\n"
@@ -283,7 +338,7 @@ def _step_msg(run, sess_name):
         f"A sub-agent that only needs to read and report uses playbook \"investigate\". Work done only "
         f"through MCP tools (for example on a remote service) makes no commit: say so in done_when.\n"
         f"Then end your turn and wait for the [SUB-AGENT PASSED] or [SUB-AGENT FAILED] message. Review a "
-        f"passed branch's diff and merge it into the current branch of this folder; never push. A failed "
+        f"passed branch's diff and merge it into {into}; never push. A failed "
         f"sub-agent means the brief or done_when was wrong: fix it before you spawn again.\n"
         f"Build your report from your sub-agents' verified results. Call finish_step only when nothing "
         f"you delegated is still active; it is refused until one of your sub-agents has passed or failed.")
@@ -294,7 +349,7 @@ def _step_msg(run, sess_name):
 
 
 async def _start_step(run_id):
-    """Fresh role session for the current step, in the director's folder, then its task message."""
+    """Fresh role session for the current step, in the run's worktree, then its task message."""
     try:
         so = team._so()
         run = get_run(run_id)
@@ -309,8 +364,9 @@ async def _start_step(run_id):
             return
         name = f"sub-{run_id[3:]}-{n}-{s['role']}"
         effort = team.default_effort(WRITE_PLAYBOOK)
-        sess, err = await team._spawn_session(name, director.get("cwd") or "", "", effort, director,
-                                              run["workspace_id"], "", team.builder_model("", effort),
+        cwd = run["worktree"] or director.get("cwd") or ""
+        sess, err = await team._spawn_session(name, cwd, "", effort, director, run["workspace_id"], "",
+                                              team.builder_model("", effort),
                                               skill=s["playbook"], tools=list(BASICS[ROLE]))
         if err:
             return _end(get_run(run_id), "stopped", f"could not start step {run['step'] + 1} ({s['role']}): {err}")
@@ -348,6 +404,16 @@ def _end(run, status, reason="", resume=None):
     if status == "stopped":
         lines.append(f"Reason: {reason}")
         lines.append(_resume_hint(run, run["step"] if resume is None else resume))
+        if run["worktree"]:
+            lines.append(f"Its work so far is on branch {run['branch']}; the resume continues on it.")
+    elif run["worktree"]:
+        head = team.head_sha(run["worktree"])
+        if head and head != run["base_sha"]:
+            lines.append(f"Ended at commit {head[:12]} on branch {run['branch']}. "
+                         f"Review: git diff HEAD...{run['branch']}  ·  take it: git merge --no-ff {run['branch']}")
+        else:
+            lines.append("The run made no commit: no changes to merge.")
+            _drop_worktree(run)
     lines.append("")
     for k, s in enumerate(run["steps"], 1):
         lines.append(f"## {k}. {s['role']}\n{run['reports'].get(s['role']) or '(no report)'}")
@@ -506,7 +572,7 @@ def overview(workspace_id, sessions, status=None):
             return ("current" if run["status"] == "running" else "stopped") if i == run["step"] else "pending"
         sess = _role_sessions(run, sessions)
         out.append({
-            **{k: run[k] for k in ("id", "name", "job", "status", "reason", "created_at", "ended_at")},
+            **{k: run[k] for k in ("id", "name", "job", "status", "reason", "branch", "created_at", "ended_at")},
             "director_name": (sessions.get(run["director_id"]) or {}).get("name", ""),
             "steps": [{"role": s["role"], "job": s["job"], "state": state(i),
                        "report": run["reports"].get(s["role"], ""),

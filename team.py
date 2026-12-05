@@ -182,7 +182,8 @@ def migrate(conn):
                      # cleaned: sweep_merged gỡ worktree + nhánh vì đã merge (discarded = người dùng bỏ)
                      ("cleaned", "INTEGER NOT NULL DEFAULT 0"),
                      # tools: '' = không giới hạn; việc của một vai workflow = JSON {"tools": tools của
-                     # bước, "cwd": thư mục director} — verifier dựng sau khi bước đã xong vẫn đọc được
+                     # bước, "cwd": thư mục của vai (worktree của run), "mcp": thư mục director có
+                     # MCP theo thư mục} — verifier dựng sau khi bước đã xong vẫn đọc được
                      ("tools", "TEXT NOT NULL DEFAULT ''")):
         if col not in tcols:
             conn.execute(f"ALTER TABLE subtasks ADD COLUMN {col} {ddl}")
@@ -466,7 +467,7 @@ _sweep_lock = threading.Lock()
 
 def sweep_merged():
     """Dọn worktree + nhánh của sub-agent đã xong mà việc đã được merge. Không bao giờ đụng thư
-    mục nào trong worktrees/ mà không có dòng subtask trỏ tới. Trả id đã dọn."""
+    mục nào trong worktrees/ mà không có dòng subtask (hay run workflow) trỏ tới. Trả id đã dọn."""
     if not _sweep_lock.acquire(blocking=False):
         return []                                 # một lượt quét khác đang chạy
     done = []
@@ -484,6 +485,8 @@ def sweep_merged():
             print(f"[team] cleaned up {st['id']}: {st['branch']} is merged, removed {st['worktree']}",
                   flush=True)
             done.append(st["id"])
+        import workflow                 # noqa: PLC0415 — workflow imports team
+        workflow.sweep_runs()           # after the sub-agents: their rows may name a run's worktree as repo
     except Exception as e:  # noqa: BLE001 — quét nền không được giết loop gọi nó
         print(f"[team] sweep error: {e!r}", flush=True)
     finally:
@@ -715,8 +718,10 @@ def spawn_subagent(director_id, playbook, brief, done_when, title="", effort="",
         if not run:
             return {"error": "a sub-agent cannot spawn sub-agents — report back and let your director "
                              "split the work"}
-        tools = json.dumps({"tools": run["steps"][run["step"]]["tools"], "cwd": director.get("cwd") or ""})
-    elif run := workflow.running_for(director_id):
+        tools = json.dumps({"tools": run["steps"][run["step"]]["tools"], "cwd": director.get("cwd") or "",
+                            "mcp": (so.get_session(run["director_id"]) or {}).get("cwd") or ""})
+    elif (run := workflow.running_for(director_id)) and not run["worktree"]:
+        # only a run from before run worktrees (or outside git) has its roles in the director's folder
         return {"error": f"your workflow run {run['id']} is running: its roles delegate and merge in your "
                          f"folder — wait for it to end or cancel_workflow first"}
     playbook = (playbook or "").strip().lower()
@@ -786,7 +791,7 @@ def _role_tools(st, kind, name):
     lim = json.loads(st["tools"])
     tools = workflow.tool_list(kind, lim["tools"])
     if st["worktree"] and any(t.startswith("mcp__") for t in tools):
-        _so().write_team_mcp(name, lim["cwd"])
+        _so().write_team_mcp(name, lim.get("mcp") or lim["cwd"])
     return tools
 
 

@@ -9,7 +9,9 @@ What can go wrong quietly:
   - a role's SKILL folder showing in the user's git status or left behind;
   - a run hanging 'running' after a restart, a removed director or a denied task message;
   - a role that delegates: its step ending while a sub-agent still works, or its sub-agents
-    outliving the step; a director delegating into the folder its roles are merging in;
+    outliving the step;
+  - a run touching the director's folder or main branch: its work belongs on its own branch, which
+    only the director merges; a stopped run losing that branch, a merged one leaving it behind;
   - a role finishing its step without having delegated (it must be a sub-director), or a retried
     role inheriting its failed session's delegations; work with no commit refused.
 
@@ -142,9 +144,10 @@ async def fake_run(session, prompt, on_event=None, dry_run=False):
             return {"ok": False, "result": "CLI died", "session_id": session["id"], "tokens": 0, "raw": {}}
         if st["playbook"] == "investigate" or "NOCOMMIT" in st["brief"]:
             return _ok(session, "Done through the service; no file changed. Evidence: read it back.")
-        (cwd / "feature.py").write_text(f"VALUE = '{st['id']}'\n", encoding="utf-8")
-        git("add", "feature.py", cwd=cwd)
-        git("commit", "-q", "-m", "feature", cwd=cwd)
+        fname = st["brief"].split("FILE:")[1].split()[0] if "FILE:" in st["brief"] else "feature.py"
+        (cwd / fname).write_text(f"VALUE = '{st['id']}'\n", encoding="utf-8")
+        git("add", fname, cwd=cwd)
+        git("commit", "-q", "-m", f"add {fname}", cwd=cwd)
         return _ok(session, "Added feature.py. Evidence: ran it.")
     role = _role_in(prompt) or ROLE_OF.get(name, "")
     if not role:
@@ -243,9 +246,10 @@ async def main():
     rr = runs_of("a")
     check("a) three roles ran in order", [x[0] for x in rr] == ["a1", "a2", "a3"], [x[0] for x in rr])
     sess = [so.get_session_by_name(n, WS) for role, n, _p in ROLE_RUNS if role.startswith("a")]
-    check("a) three fresh role sessions in the director's folder, team role 'role', parent the director",
+    check("a) three fresh role sessions in the run's worktree, team role 'role', parent the director",
           len({s["id"] for s in sess}) == 3 and all(
-              s["cwd"] == str(REPO) and s["team_role"] == "role" and s["parent_id"] == "dir-1" for s in sess),
+              s["cwd"] == str(TMP / "worktrees" / wf["id"]) and s["team_role"] == "role" and s["parent_id"] == "dir-1"
+              for s in sess),
           [(s["cwd"], s["team_role"], s["parent_id"]) for s in sess])
     check("a) role sessions run high effort on the builder model",
           all(s["effort"] == "high" and s["model"] == team.builder_model("", "high") for s in sess),
@@ -271,8 +275,12 @@ async def main():
     names = [n for role, n, _ in ROLE_RUNS if role.startswith("a")]
     check("a) during a step the SKILL exists but git status is clean",
           all(d == (True, "") for n in names for d in DURING[n]), {n: DURING[n] for n in names})
-    left = [p.name for p in (REPO / ".claude" / "skills").glob("sub-*")] if (REPO / ".claude" / "skills").exists() else []
+    left = [d for x in sess for d in skill_dirs(x)]
     check("a) the role SKILL folders are gone after their steps", left == [], left)
+    check("n(g) a run with no commit: 'no changes to merge', its worktree and branch removed at once",
+          "no changes to merge" in msgs[0] and "git merge" not in msgs[0] and wf["worktree"] == ""
+          and not (TMP / "worktrees" / wf["id"]).exists() and git("branch", "--list", f"orch/{wf['id']}", cwd=REPO) == ""
+          and str(TMP / "worktrees" / wf["id"]) not in git("worktree", "list", cwd=REPO), (msgs, wf["worktree"]))
     check("a) a recorded done does not advance the run mid-turn",
           all(st == "running" and same for role, *_, st, _s, same in RESPONSES if role.startswith("a")),
           RESPONSES)
@@ -391,8 +399,7 @@ async def main():
     check("f) cancel_workflow cancels, denies the task message, tells the director nothing",
           wf["status"] == "cancelled" and sig["status"] == "denied" and len(to_director()) == n_msgs
           and not runs_of("s"), (r2, wf["status"], sig["status"]))
-    check("f) the cancelled role's SKILL folder is gone",
-          not (REPO / ".claude" / "skills" / role_sess["name"]).exists())
+    check("f) the cancelled role's SKILL folder is gone", not skill_dirs(role_sess), skill_dirs(role_sess))
     r2 = await run("happy", "", from_step=1)
     check("f) an empty job is refused for a fresh run", r2.startswith("⛔"), r2)
 
@@ -426,6 +433,8 @@ async def main():
                                                      workspace_id=WS)
         got["director"] = await signal_mcp.spawn_subagent(from_role="lead", playbook="feature", brief="x",
                                                           done_when="y", workspace_id=WS)
+        if got["director"].startswith("Sub-agent st_"):
+            team.cancel(got["director"].split()[1])
         return []
 
     async def d1_second(session):
@@ -445,17 +454,17 @@ async def main():
     check("i) a role's spawn_subagent returns a subtask id", got["spawn"].startswith("Sub-agent st_"), got["spawn"])
     check("i) the role is the sub-agent's director", a["director_id"] == d1["id"], a["director_id"])
     w = WAIT.get(got["a"], {})
-    check("i) it worked in a git worktree of the director's repo",
+    check("i) it worked in a git worktree of the director's repo, branched in the run's worktree",
           # resolved: git spells C:/Users/runneradmin, tempfile C:\Users\RUNNER~1 for the same dir
-          Path(a["repo"]).resolve() == REPO.resolve() and w.get("cwd") == a["worktree"]
+          Path(a["repo"]).resolve() == (TMP / "worktrees" / wf["id"]).resolve() and w.get("cwd") == a["worktree"]
           and Path(a["worktree"]).resolve() != REPO.resolve()
           and Path(w.get("common", "")).resolve() == (REPO / ".git").resolve(), (a["repo"], w.get("cwd"), w.get("common")))
     check("i) list_subagents and cancel_subagent work for the role",
           got["a"] in got["list"] and got["cancel_b"].startswith("Cancelled"), (got["list"], got["cancel_b"]))
     check("i) finish_step is refused while a sub-agent is active",
           got["finish"].startswith("⛔") and "still active" in got["finish"], got["finish"])
-    check("i) the director's spawn_subagent is refused while its run is running",
-          got["director"].startswith("⛔") and "workflow run" in got["director"], got["director"])
+    check("i) the director's spawn_subagent works while its run is running",
+          got["director"].startswith("Sub-agent st_"), got["director"])
     check("i) while the sub-agent works the run waits: step 1, same role session, no failure counted",
           (w.get("run") or {}).get("status") == "running" and w["run"]["step"] == 0
           and w["run"]["session_id"] == d1["id"] and w["run"]["retried"] == 0 and w["run"]["spawned"] == 1,
@@ -467,7 +476,9 @@ async def main():
     check("i) finish_step in that turn advances the run to step 2 when the turn ends",
           [x[0] for x in runs_of("d")] == ["d1", "d1", "d2"] and wf["status"] == "done"
           and "d1 merged" in wf["reports"]["d1"], ([x[0] for x in runs_of("d")], wf["status"]))
-    check("i) the role merged the passed work into the director's folder", (REPO / "feature.py").exists())
+    check("i) the role merged the passed work into the run's branch, not the director's folder",
+          a["id"] in git("show", f"{wf['branch']}:feature.py", cwd=REPO) and not (REPO / "feature.py").exists(),
+          wf["branch"])
     check("i) the role's SKILL stays for both turns and the wait, git status stays clean",
           DURING[d1["name"]] == [(True, "")] * 2 and w.get("skill") is True and w.get("status") == "",
           (DURING[d1["name"]], w.get("skill"), w.get("status")))
@@ -670,7 +681,7 @@ async def main():
     msgs = wf_msgs()[n_msgs:]
     check("l) two steps, each delegating one sub-agent that passed: done, one [WORKFLOW DONE], m2's work merged",
           wf["status"] == "done" and len(msgs) == 1 and msgs[0].startswith("[WORKFLOW DONE]")
-          and st2["id"] in (REPO / "feature.py").read_text(encoding="utf-8"), (wf["status"], msgs))
+          and st2["id"] in git("show", f"{wf['branch']}:feature.py", cwd=REPO), (wf["status"], msgs))
 
     # A role's own failure after it delegated: the retry is a fresh session that starts from zero.
     await define("retry", ["o1", "o2"])
@@ -698,6 +709,159 @@ async def main():
           st["status"] == "passed" and st["head_sha"] == st["base_sha"]
           and any(m.startswith(f"[SUB-AGENT PASSED] {st['id']}") for m in to_director()[n0:]),
           (st["status"], to_director()[n0:]))
+
+    # ── n) a run works on its own branch; only the director merges it ────────
+    REPO4 = TMP / "repo4"
+    REPO4.mkdir()
+    git("init", "-q", "-b", "main", cwd=REPO4)
+    git("config", "user.email", "dev@example.com", cwd=REPO4)
+    git("config", "user.name", "Dev", cwd=REPO4)
+    (REPO4 / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (REPO4 / "notes.txt").write_text("the director's own uncommitted edit\n", encoding="utf-8")
+    git("add", "app.py", cwd=REPO4)
+    git("commit", "-q", "-m", "init", cwd=REPO4)
+    so.register_session("dir-4", "lead4", cwd=str(REPO4), model="", workspace_id=WS)
+
+    def folder_state():
+        """HEAD, branch, status and every file's bytes of the director's folder, and main's tip."""
+        files = {str(f.relative_to(REPO4)): f.read_bytes() for f in sorted(REPO4.rglob("*"))
+                 if f.is_file() and ".git" not in f.relative_to(REPO4).parts}
+        return (git("rev-parse", "HEAD", cwd=REPO4), git("branch", "--show-current", cwd=REPO4),
+                git("status", "--porcelain", "--untracked-files=all", cwd=REPO4), files,
+                git("rev-parse", "main", cwd=REPO4))
+    before, seen4 = folder_state(), {}
+
+    def watch(tag):
+        async def turn(session):
+            seen4[tag] = (folder_state(), git("worktree", "list", "--porcelain", cwd=REPO4), session["cwd"],
+                          git("branch", "--show-current", cwd=session["cwd"]))
+            return []
+        return turn
+
+    def then(*turns):
+        async def turn(session):
+            out = []
+            for t in turns:
+                r = await t(session)
+                out = out or r          # the finish_step calls of whichever turn has them
+            return out
+        return turn
+
+    async def leave_file(session):
+        (Path(session["cwd"]) / "left.txt").write_text("not committed by the role\n", encoding="utf-8")
+        return []
+
+    async def director_spawns(session):
+        seen4["dspawn"] = team.spawn_subagent("dir-4", "feature", "FILE:dir.py", "dir.py exists")
+        return []
+
+    REAL.update({"b1", "b2", "c1", "c2"})
+    await define("branch", ["b1", "b2"], who="lead4")
+    PLAN["b1"] = [deleg(brief="FILE:one.py"), then(merged, watch("b1"), leave_file)]
+    PLAN["b2"] = [then(deleg(brief="FILE:two.py"), director_spawns), then(merged, watch("b2"))]
+    k = len(SPAWNED)
+    r = await run("branch", "branch job", who="lead4")
+    run4 = latest("dir-4")
+    br, wt = run4["branch"], run4["worktree"]
+    check("n) the run gets its own branch orch/<run id> and worktree from the director's HEAD",
+          r.startswith("Workflow run") and br == f"orch/{run4['id']}" and Path(wt).is_dir()
+          and run4["base_sha"] == before[0] and git("rev-parse", br, cwd=REPO4) == before[0], (r, br, wt))
+    await drain()
+    run4 = workflow.get_run(run4["id"])
+    s1, s2 = team.get_subtask(SPAWNED[k]), team.get_subtask(SPAWNED[k + 1])
+    check("n) the run ends done after two steps, each merging one passed sub-agent",
+          run4["status"] == "done" and (s1["status"], s2["status"]) == ("passed", "passed"), run4["status"])
+    check("n(a) during the run the director's folder (HEAD, branch, status, files) and main are untouched",
+          seen4.get("b1", [None])[0] == before and seen4.get("b2", [None])[0] == before, seen4)
+    check("n(a) …and after it", folder_state() == before, folder_state()[:3])
+    check("n) the run's worktree is listed during the run and the roles work in it on the run branch",
+          all(f"worktree {wt}" in seen4[t][1] and seen4[t][2] == wt and seen4[t][3] == br for t in ("b1", "b2")),
+          {t: seen4[t][1:] for t in seen4 if t != "dspawn"})
+    log = git("log", "--reverse", "--format=%H", f"{before[0]}..{br}", cwd=REPO4).split()
+    c1 = git("log", "-1", "--format=%H", br, "--", "one.py", cwd=REPO4)
+    c2 = git("log", "-1", "--format=%H", br, "--", "two.py", cwd=REPO4)
+    check("n(b) the run branch holds both steps' commits in order, step 2's sub-agent based on step 1's work",
+          c1 in log and c2 in log and log.index(c1) < log.index(c2)
+          and subprocess.run(["git", "merge-base", "--is-ancestor", c1, s2["base_sha"]], cwd=REPO4).returncode == 0
+          and s1["base_sha"] == before[0], (log, c1, c2, s2["base_sha"]))
+    left = git("log", "-1", "--format=%s", br, "--", "left.txt", cwd=REPO4)
+    check("n) what a role left uncommitted at the end of its step is committed on the run branch",
+          run4["id"] in left and "step 1" in left, left)
+    tree = git("ls-tree", "-r", "--name-only", br, cwd=REPO4).split()
+    check("n(h) no role SKILL file is committed on the run branch (it existed during each turn)",
+          not [f for f in tree if f.startswith((".claude/", ".agents/", ".gemini/"))]
+          and set(tree) == {"app.py", "one.py", "two.py", "left.txt"}
+          and all(d[0] for x in ("b1", "b2") for n in [n for role, n, _ in ROLE_RUNS if role == x] for d in DURING[n]),
+          tree)
+    msg = [m for m in wf_msgs("dir-4") if m.startswith("[WORKFLOW DONE]")]
+    head = git("rev-parse", br, cwd=REPO4)
+    check("n(c) one [WORKFLOW DONE] with the branch, its commit and the review and merge commands",
+          len(msg) == 1 and br in msg[0] and head[:12] in msg[0] and f"git diff HEAD...{br}" in msg[0]
+          and f"git merge --no-ff {br}" in msg[0] and "b1:" in msg[0], msg)
+    ds = team.get_subtask(seen4["dspawn"].get("id", ""))
+    check("n(f) the director spawns a sub-agent while its run is active; it is based on the director's HEAD",
+          "id" in seen4["dspawn"] and ds["base_sha"] == before[0] and ds["base_sha"] != s2["base_sha"]
+          and ds["status"] == "passed", seen4["dspawn"])
+    git("merge", "--no-ff", "-q", "-m", "take the run", br, cwd=REPO4)
+    check("n(c) git merge --no-ff <branch> in the director's folder brings both changes in",
+          (REPO4 / "one.py").exists() and (REPO4 / "two.py").exists())
+    team.sweep_merged()
+    check("n(d) after that merge the sweep removes the run's worktree and branch",
+          not Path(wt).exists() and git("branch", "--list", br, cwd=REPO4) == ""
+          and wt not in git("worktree", "list", cwd=REPO4) and workflow.get_run(run4["id"])["worktree"] == "",
+          git("worktree", "list", cwd=REPO4))
+    check("n(d) …and the run's merged sub-agents with it",
+          all(team.get_subtask(x["id"])["cleaned"] and not Path(x["worktree"]).exists() for x in (s1, s2)))
+
+    # stopped at step 2: the branch stays; the resume continues on it
+    await define("stopper", ["c1", "c2"], who="lead4")
+    PLAN["c1"] = [deleg(brief="FILE:three.py"), merged]
+    PLAN["c2"] = [[]]
+    base4 = folder_state()
+    await run("stopper", "stop job", who="lead4")
+    await drain()
+    stop = latest("dir-4")
+    br, wt = stop["branch"], stop["worktree"]
+    msg = [m for m in wf_msgs("dir-4") if m.startswith("[WORKFLOW STOPPED]")]
+    check("n(e) a run stopped at step 2 keeps its branch and worktree with step 1's commit; main untouched",
+          stop["status"] == "stopped" and stop["step"] == 1 and Path(wt).is_dir()
+          and git("show", f"{br}:three.py", cwd=REPO4) and folder_state() == base4, (stop["status"], br, wt))
+    check("n(e) [WORKFLOW STOPPED] names the branch and the resume", len(msg) == 1 and br in msg[0]
+          and "from_step=2" in msg[0], msg)
+    PLAN["c2"] = [deleg(brief="FILE:four.py"), merged]
+    k = len(SPAWNED)
+    await run("stopper", "", from_step=2, who="lead4")
+    res = latest("dir-4")
+    check("n(e) the resume runs on the same branch and worktree", res["id"] != stop["id"] and res["branch"] == br
+          and res["worktree"] == wt and workflow.get_run(stop["id"])["worktree"] == "", (res["branch"], res["worktree"]))
+    await drain()
+    res, s4 = latest("dir-4"), team.get_subtask(SPAWNED[k])
+    check("n(e) …and finishes there: step 2's sub-agent saw step 1's commit, both files on the branch, main untouched",
+          res["status"] == "done" and git("show", f"{s4['base_sha']}:three.py", cwd=REPO4) != ""
+          and git("show", f"{br}:four.py", cwd=REPO4) and folder_state() == base4
+          and f"git merge --no-ff {br}" in wf_msgs("dir-4")[-1], (res["status"], wf_msgs("dir-4")[-1][:200]))
+    team.sweep_merged()
+    check("n(e) an unmerged run branch is never swept", Path(wt).is_dir() and git("branch", "--list", br, cwd=REPO4))
+
+    # the dashboard's Stop keeps the branch; a new run starts a fresh branch from the director's HEAD
+    await define("keep", ["k1", "k2"], who="lead4")
+    PLAN["k1"] = [hold]
+    kept, _st = await first_turn("keep", who="lead4", did="dir-4")
+    r = await api.post(f"/api/workflows/runs/{kept['id']}/cancel")
+    check("n(e) a run cancelled from the dashboard keeps its branch and worktree",
+          r.status_code == 200 and Path(kept["worktree"]).is_dir() and git("branch", "--list", kept["branch"], cwd=REPO4)
+          and kept["branch"] != br and kept["base_sha"] == base4[0], (r.status_code, kept["branch"]))
+    await drain()
+    t = (await api.get("/api/team", params={"workspace_id": WS})).json()
+    check("n) the Team overview carries each run's branch",
+          {r["id"]: r["branch"] for r in t["workflows"]}.get(res["id"]) == br, [r.get("branch") for r in t["workflows"]])
+
+    team._exec("INSERT INTO workflow_runs (id, director_id, workspace_id, name, purpose, job, steps, created_at, "
+               "updated_at) VALUES ('wf_legacy01', 'dir-4', ?, 'old', 'p', 'j', '[]', '', '')", (WS,))
+    r = team.spawn_subagent("dir-4", "feature", "x", "y")
+    check("n) a run from before run worktrees (roles in the director's folder) still locks the director out",
+          "workflow run wf_legacy01 is running" in r.get("error", ""), r)
+    team._exec("DELETE FROM workflow_runs WHERE id = 'wf_legacy01'")
 
     # ── h) director / role removed, task message denied, restart ────────────
     REPO2 = TMP / "repo2"
