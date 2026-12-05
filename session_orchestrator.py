@@ -395,6 +395,10 @@ def init_db():
         conn.execute("ALTER TABLE sessions ADD COLUMN is_orch INTEGER NOT NULL DEFAULT 0")
     if "resume_id" not in scols:
         conn.execute("ALTER TABLE sessions ADD COLUMN resume_id TEXT NOT NULL DEFAULT ''")
+    # template: role template the playbook was seeded from ('' = none, or a session older than this
+    # column); signal_mcp lets only template 'surveyor' write the skill library.
+    if "template" not in scols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN template TEXT NOT NULL DEFAULT ''")
     # migrate: thêm workspace_id cho runs nếu DB cũ chưa có
     rcols = [r[1] for r in conn.execute("PRAGMA table_info(runs)").fetchall()]
     if "workspace_id" not in rcols:
@@ -751,6 +755,13 @@ def list_sessions():
 def set_session_status(session_id, status):
     conn = _conn()
     conn.execute("UPDATE sessions SET status = ?, last_active = ? WHERE id = ?", (status, _now(), session_id))
+    conn.commit()
+    conn.close()
+
+
+def set_session_template(session_id, template):
+    conn = _conn()
+    conn.execute("UPDATE sessions SET template = ? WHERE id = ?", (template, session_id))
     conn.commit()
     conn.close()
 
@@ -5894,8 +5905,10 @@ def build_app():
         # chỉnh tay). `template` = seed từ TEMPLATES_DIR; `init_prompt` = nội dung custom role.
         if cwd and not _skill_path(cwd, name).exists():
             # Thiếu template → session vẫn đăng ký, chỉ không có playbook.
-            _write_role_skill(cwd, name,
-                              _template_skill(body.get("template", "")) or body.get("init_prompt", ""))
+            tpl = _template_skill(body.get("template", ""))
+            _write_role_skill(cwd, name, tpl or body.get("init_prompt", ""))
+            if tpl:
+                set_session_template(body["id"], body["template"])
         publish({"type": "session", "id": body["id"], "status": "idle", "workspace_id": wid})
         return JSONResponse(get_session(body["id"]))
 
@@ -5922,8 +5935,8 @@ def build_app():
         #   init_prompt  → tin nhắn đầu tiên; rỗng thì _build_init_prompt seed generic 'ready'
         # Client gửi init_prompt tường minh (đường API) vẫn giữ nguyên hành vi cũ: dùng cho cả hai.
         fe_prompt = body.get("init_prompt", "")
-        skill = fe_prompt or _template_skill(
-            (body.get("template") or "").strip() or body["name"].strip())
+        tpl_name = (body.get("template") or "").strip() or body["name"].strip()
+        skill = fe_prompt or _template_skill(tpl_name)
         # Engine suy TỪ MODEL (model 'agy'/'agy:<slug>' → Antigravity CLI, còn lại → Claude CLI).
         eng_name = resolve_engine_name(body)
         if eng_name in REMOVED_ENGINES:
@@ -5951,6 +5964,9 @@ def build_app():
             effort=body.get("effort", ""), workspace_id=wid)
         if res and res.get("error"):
             return JSONResponse(res, status_code=500)
+        if skill and not fe_prompt:
+            set_session_template(res["id"], tpl_name)
+            res["template"] = tpl_name
         publish({"type": "session", "id": res["id"], "status": "idle", "workspace_id": wid})
         # Signal one-time nhờ agent tự điền SKILL từ cwd. Chỉ XẾP HÀNG — run_loop nhặt chạy nền,
         # spawn trả về ngay (bootstrap là một run CLI đầy đủ, chặn ở đây là treo cả UI).
