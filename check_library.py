@@ -273,8 +273,178 @@ print(asyncio.run(signal_mcp.library_save(from_role="scout-1", name="after-resta
           and old["template"] == "agent", str(so.get_session("old-1")))
 
 
+# ─── Unit B: new agents are offered the library; take / decline write the agent's own playbook ───
+
+OFFER = ("For each skill decide now: library_read it if the line fits your job, then library_take(name) or "
+         "library_decline(name, reason). Take only what fits this project; decline the rest in one line.")
+NEW = {}      # name -> session, filled by case_h through /api/sessions/spawn
+
+
+def client():
+    import httpx
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()), base_url="http://test")
+
+
+def queued(sid):
+    conn = so._conn()
+    rows = conn.execute("SELECT message FROM signals WHERE to_session = ? ORDER BY id", (sid,)).fetchall()
+    conn.close()
+    return [r["message"] for r in rows]
+
+
+def copies(name, cwd=PROJ):
+    return [so._skill_path(str(cwd), name, r) for r in so.CLI_SKILL_ROOTS]
+
+
+def texts(name, cwd=PROJ):
+    return [p.read_text(encoding="utf-8") for p in copies(name, cwd)]
+
+
+async def spawn(c, name, cwd=PROJ, **body):
+    r = await c.post("/api/sessions/spawn", json={"name": name, "cwd": str(cwd), "workspace_id": WS1, **body})
+    NEW[name] = r.json()
+    return r
+
+
+async def case_h():
+    repo = TMP / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"],
+                   cwd=repo, check=True)
+    async with client() as c:
+        await spawn(c, "new-agent", template="agent")
+        await spawn(c, "new-dir", cwd=repo, template="director")
+        await spawn(c, "scout-2", template="surveyor")
+        await spawn(c, "custom-1", init_prompt="You are custom-1. Do the custom job.")
+        hidden = LIB.with_name("library-aside")
+        LIB.rename(hidden)
+        try:
+            await spawn(c, "late-agent", template="agent")
+        finally:
+            hidden.rename(LIB)
+    for name in ("new-agent", "new-dir"):
+        msgs = queued(NEW[name].get("id"))
+        offer = [m for m in msgs if m.startswith("[SKILL LIBRARY")]
+        check(f"h) {name} (template {NEW[name].get('template')}) is offered the library once, after its bootstrap",
+              len(offer) == 1 and msgs[-1] == offer[0] and "- debug-loop (v3): When a bug comes back after a fix." in offer[0]
+              and "- after-restart (v1): When." in offer[0] and OFFER in offer[0]
+              and f'from_role="{name}", workspace_id="{WS1}"' in offer[0], str(msgs)[-600:])
+    for name in ("scout-2", "custom-1"):
+        check(f"h) {name} (template {NEW[name].get('template', '')!r}) gets no library list",
+              not any("SKILL LIBRARY" in m or "debug-loop" in m for m in queued(NEW[name].get("id"))),
+              str(queued(NEW[name].get("id")))[:300])
+    late = NEW["late-agent"]
+    check("h) with an empty library a new agent gets exactly today's messages (the bootstrap only)",
+          queued(late.get("id")) == [so._bootstrap_skill_msg("late-agent", str(PROJ))], str(queued(late.get("id")))[:300])
+
+
+def block_ok(text, name, version):
+    want = (f"<!-- library:{name} v{version} -->\n### {name}\nWhen to use: ")
+    return text.count(f"<!-- library:{name} ") == 1 and want in text and f"<!-- /library:{name} -->" in text
+
+
+async def case_i():
+    before = texts("new-agent")
+    other_before = texts("new-dir", TMP / "repo")
+    r = await signal_mcp.library_take(from_role="new-agent", name="debug-loop")
+    after = texts("new-agent")
+    check("i) take writes the block into every playbook copy, only added at the end",
+          r.startswith("Took skill 'debug-loop' version 3") and len(after) == 2
+          and all(a.startswith(b) and a[len(b):].startswith("\n## Library skills\n\n<!-- library:debug-loop v3 -->\n")
+                  and block_ok(a, "debug-loop", 3) and "When to use: When a bug comes back after a fix.\n" in a
+                  and BODY in a and a.endswith("<!-- /library:debug-loop -->\n") for a, b in zip(after, before)),
+          f"{r} {after[0][-500:]!r}")
+    check("i) the playbook frontmatter is unchanged",
+          all(a.split("\n---\n", 1)[0] == b.split("\n---\n", 1)[0] for a, b in zip(after, before)))
+    user_turn(SURV["id"])
+    await save("scout-1", body=BODY + "\n5. Version four.")
+    r = await signal_mcp.library_take(from_role="new-agent", name="debug-loop")
+    after = texts("new-agent")
+    check("i) taking again after a new library version leaves one block, at the new version",
+          "version 4" in r and all(block_ok(a, "debug-loop", 4) and "v3 -->" not in a and "5. Version four." in a
+                                   and a.startswith(b) for a, b in zip(after, before)), f"{r} {after[0][-400:]!r}")
+    await signal_mcp.library_take(from_role="new-agent", name="after-restart")
+    r = await signal_mcp.library_decline(from_role="new-agent", name="debug-loop", reason="Not\nmy job here.")
+    after = texts("new-agent")
+    check("i) decline removes that block and keeps the others",
+          r.startswith("Declined skill 'debug-loop' and removed it") and all(
+              "library:debug-loop" not in a and block_ok(a, "after-restart", 1) and a.count("## Library skills") == 1
+              for a in after), f"{r} {after[0][-300:]!r}")
+    await signal_mcp.library_decline(from_role="new-agent", name="after-restart", reason="Too generic.")
+    check("i) declining the last one removes the heading: playbook equals the original byte-for-byte",
+          texts("new-agent") == before, repr(texts("new-agent")[0][-200:]))
+    refused = {
+        "decline without reason": await signal_mcp.library_decline(from_role="new-agent", name="debug-loop", reason=" \n "),
+        "take unknown": await signal_mcp.library_take(from_role="new-agent", name="no-such-skill"),
+        "decline unknown": await signal_mcp.library_decline(from_role="new-agent", name="no-such-skill", reason="x"),
+        "take bad name": await signal_mcp.library_take(from_role="new-agent", name="../x"),
+        "surveyor": await signal_mcp.library_take(from_role="scout-1", name="debug-loop"),
+        "surveyor decline": await signal_mcp.library_decline(from_role="scout-1", name="debug-loop", reason="x"),
+        "team session": await signal_mcp.library_take(from_role="lead-sub-feature", name="debug-loop"),
+        "no playbook": await signal_mcp.library_take(from_role="builder", name="debug-loop"),
+    }
+    bad = {k: v for k, v in refused.items() if not v.startswith("⛔")}
+    check("i) refusals: no reason, unknown skill, bad name, surveyor, team session, no playbook",
+          not bad and "reason is required" in refused["decline without reason"]
+          and "no playbook file" in refused["no playbook"] and "surveyor" in refused["surveyor"], str(bad or refused))
+    check("i) refusals change no playbook", texts("new-agent") == before)
+    r = await signal_mcp.library_take(from_role="new-dir", name="debug-loop")
+    check("i) another agent's take writes its own playbook, never the first agent's",
+          r.startswith("Took") and texts("new-agent") == before
+          and all(block_ok(t, "debug-loop", 4) for t in texts("new-dir", TMP / "repo"))
+          and all(t.startswith(o) for t, o in zip(texts("new-dir", TMP / "repo"), other_before)), r)
+    uses = so.library_uses().get("debug-loop", [])
+    mine = [u for u in uses if u["agent"] == "new-agent"]
+    check("i) the latest action per agent is recorded, with the reason",
+          len(mine) == 1 and mine[0]["action"] == "decline" and mine[0]["reason"] == "Not my job here."
+          and mine[0]["version"] == 4 and mine[0]["workspace_id"] == WS1
+          and [u["action"] for u in uses if u["agent"] == "new-dir"] == ["take"], str(uses))
+    async with client() as c:
+        r = await c.get("/api/library")
+        w = await c.post("/api/library", json={})
+    dl = next((sk for sk in r.json().get("skills", []) if sk["name"] == "debug-loop"), {})
+    check("i) GET /api/library lists skills with who took or declined them; no write route",
+          r.status_code == 200 and dl.get("version") == 4 and dl.get("when_to_use")
+          and {(u["agent"], u["action"], u["reason"]) for u in dl.get("uses", [])}
+          == {("new-agent", "decline", "Not my job here."), ("new-dir", "take", "")} and w.status_code == 405,
+          f"{r.text[:400]} {w.status_code}")
+
+
+async def case_j():
+    """Update playbook keeps the Library skills section byte-for-byte and uses the recorded template."""
+    user_turn(SURV["id"])
+    # a "## " heading inside a body: Update playbook must not treat it as a playbook section
+    await save("scout-1", name="sectioned", when="When a skill has its own headings.",
+               body="## Steps\n\n1. One.\n\n\n## Reporting\n\nSay what you did.")
+    await signal_mcp.library_take(from_role="new-agent", name="debug-loop")
+    await signal_mcp.library_take(from_role="new-agent", name="sectioned")
+    p = copies("new-agent")[0]
+    import library as lib
+    old = p.read_text(encoding="utf-8").replace("Be honest in reports.", "Be honest in reports (old wording).")
+    p.write_text(old, encoding="utf-8")
+    section = lib.split_section(old)[1]
+    sid = NEW["new-agent"]["id"]
+    async with client() as c:
+        r = await c.post(f"/api/sessions/{sid}/playbook/update", json={"template": "director", "apply": True})
+        new = p.read_text(encoding="utf-8")
+        check("j) Update playbook uses the recorded template and keeps the Library skills section byte-for-byte",
+              r.status_code == 200 and r.json().get("template") == "agent" and r.json()["changed"]
+              and "(old wording)" not in new and lib.split_section(new)[1] == section
+              and new.endswith(section) and "— director" not in new, r.text[:300])
+        surv = so.get_session(SURV["id"])
+        sp = copies("scout-1")[0]
+        sp.write_text(sp.read_text(encoding="utf-8") + "\n## My notes\n\nmine\n", encoding="utf-8")
+        r = await c.post(f"/api/sessions/{surv['id']}/playbook/update", json={"template": "agent", "apply": True})
+        st = sp.read_text(encoding="utf-8")
+        check("j) Update playbook on a surveyor stays a surveyor playbook",
+              r.status_code == 200 and r.json().get("template") == "surveyor"
+              and r.json().get("template_guess") == "surveyor" and "# scout-1 — surveyor" in st
+              and "## My notes" in st and "## Reporting" not in st, r.text[:300])
+
+
 async def main():
-    for case in (case_a, case_b, case_c, case_d, case_e, case_f, case_g):
+    for case in (case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h, case_i, case_j):
         try:
             res = case()
             if asyncio.iscoroutine(res):

@@ -698,6 +698,64 @@ async def library_restore(from_role: str, name: str, version: int = 0, workspace
     return f"Restored skill '{name}' ({res['restored']}); current version {res['version']}."
 
 
+def _playbook_owner(from_role: str, workspace_id: str = ""):
+    """(library module, root, your session, your playbook copies, error) for take/decline. Acts only
+    on the caller's own playbook: the session comes from from_role, there is no target argument."""
+    root, me, err = _library_caller(from_role, workspace_id)
+    if err:
+        return None, None, None, None, err
+    if me.get("template") == "surveyor":
+        return None, None, None, None, "⛔ the surveyor keeps the library; it does not take or decline skills."
+    import library
+    import session_orchestrator as orch
+    copies = [p for p in (orch._skill_path(me.get("cwd") or "", me["name"], r) for r in orch.CLI_SKILL_ROOTS)
+              if p.is_file()]
+    if not copies:
+        return None, None, None, None, (f"⛔ you have no playbook file ({orch._skill_path(me.get('cwd') or '', me['name'])} "
+                                        f"does not exist), so there is nowhere to put a skill.")
+    return library, root, me, copies, ""
+
+
+@mcp.tool()
+async def library_take(from_role: str, name: str, workspace_id: str = ""):
+    """Take a library skill into your own playbook (section "Library skills" at its end), so you
+    read it on every message. Taking it again replaces it with the library's current version."""
+    library, root, me, copies, err = _playbook_owner(from_role, workspace_id)
+    if err:
+        return err
+    res = library.read(root, name)
+    if res.get("error"):
+        return f"⛔ {res['error']}"
+    version = res["source"].get("version") or res["current"] or 0
+    blk = library.block(name, version, res["text"])
+    for p in copies:
+        library._write(p, library.with_block(p.read_text(encoding="utf-8"), name, blk))
+    import session_orchestrator as orch
+    orch.record_library_use(me, name, version, "take")
+    return f"Took skill '{name}' version {version} into your playbook ({len(copies)} copies)."
+
+
+@mcp.tool()
+async def library_decline(from_role: str, name: str, reason: str, workspace_id: str = ""):
+    """Decline a library skill, with a one-line reason. If it is in your playbook, it is removed."""
+    library, root, me, copies, err = _playbook_owner(from_role, workspace_id)
+    if err:
+        return err
+    reason = " ".join((reason or "").split())
+    if not reason:
+        return "⛔ reason is required: one line saying why this skill does not fit your job."
+    cur = library.read(root, name)
+    texts = {p: p.read_text(encoding="utf-8") for p in copies}
+    held = {p: t for p, t in texts.items() if library.without_block(t, name) != t}
+    if cur.get("error") and not held:
+        return f"⛔ {cur['error']}"
+    for p, t in held.items():
+        library._write(p, library.without_block(t, name))
+    import session_orchestrator as orch
+    orch.record_library_use(me, name, (cur.get("source") or {}).get("version") or 0, "decline", reason)
+    return f"Declined skill '{name}'" + (" and removed it from your playbook." if held else ".")
+
+
 @mcp.tool()
 async def record_decision(from_role: str, decision: str, reason: str = "", evidence: str = "",
                           workspace_id: str = ""):

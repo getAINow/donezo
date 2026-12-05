@@ -52,6 +52,9 @@ send progress pings.
 - Likely hand-off targets for this role: <HANDOFF_TARGETS>
 - `compact_context(role="<ROLE_NAME>", focus="...")` — long jobs bloat the
   transcript; compact rather than letting the role drift.
+- `library_list` / `library_read(from_role="<ROLE_NAME>", name=...)` — the skill library shared
+  by every workspace. Skills you took sit under "Library skills" at the end of this playbook and
+  are part of it; `library_take` a skill again to get its newest version.
 
 ## Reporting
 

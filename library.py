@@ -215,3 +215,57 @@ def restore(root, name, version=0, saved_by=""):
         res = _save_locked(root, name, (old / "SKILL.md").read_text(encoding="utf-8"), src.get("sources") or [],
                            f"restored version {version}", saved_by)
         return {**res, "restored": f"version {version}"}
+
+
+# ─── Taken skills inside an agent's playbook ────────────────────────────────────────────────
+# The playbook is read on every message, so a taken skill lives in it, not in a separate skill file
+# the CLI loads only when it judges it fits. One section at the end, one marked block per skill.
+
+SECTION = "## Library skills"
+_SECTION_RE = re.compile(r"^## Library skills\n", re.M)
+
+
+def _block_re(name):
+    n = re.escape(name)
+    return re.compile(rf"<!-- library:{n} v\d+ -->\n.*?<!-- /library:{n} -->(?:\n|$)", re.S)
+
+
+def block(name, version, text):
+    """The block for SKILL.md text from read(): marker, heading, when to use, body."""
+    body = text.split("\n---\n", 1)[1].strip() if text.startswith("---\n") else text.strip()
+    return (f"<!-- library:{name} v{version} -->\n### {name}\nWhen to use: {_description(text)}\n"
+            f"{body}\n<!-- /library:{name} -->\n")
+
+
+def split_section(playbook):
+    """(everything before the Library skills section, the section to the end of the file)."""
+    m = _SECTION_RE.search(playbook)
+    return (playbook, "") if not m else (playbook[:m.start()], playbook[m.start():])
+
+
+def with_block(playbook, name, blk):
+    """The playbook with this skill's block: replaced where it is, else appended to the section
+    (created at the end). The rest of the text is untouched."""
+    m = _block_re(name).search(playbook)
+    if m:
+        return playbook[:m.start()] + blk + playbook[m.end():]
+    if _SECTION_RE.search(playbook):
+        # shortcut: a new block goes at the end of the file, assuming the section is last (take keeps it there).
+        return playbook.rstrip("\n") + "\n\n" + blk
+    return playbook.rstrip("\n") + f"\n\n{SECTION}\n\n" + blk
+
+
+def without_block(playbook, name):
+    """The playbook without this skill's block; the heading goes too when nothing is left under it."""
+    m = _block_re(name).search(playbook)
+    if not m:
+        return playbook
+    rest = playbook[m.end():]
+    if rest.strip():
+        out = playbook[:m.start()] + rest.removeprefix("\n")   # the blank line that separated it
+    else:
+        out = playbook[:m.start()].rstrip("\n") + "\n"
+    head, sec = split_section(out)
+    if sec and not sec[len(SECTION):].strip():
+        return head.rstrip("\n") + "\n"
+    return out

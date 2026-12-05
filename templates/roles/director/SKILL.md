@@ -57,6 +57,9 @@ Never guess a file path, a symbol or an API. Read the real thing first.
   reviews this trail on the Team tab.
 - `search_knowledge(from_role="<ROLE_NAME>", query="...")` — when you need information from
   another role, search first and `send_signal` only if nothing relevant comes back.
+- `library_list` / `library_read(from_role="<ROLE_NAME>", name=...)` — the skill library shared by every
+  workspace. Skills you took sit under "Library skills" at the end of this playbook and are part of it;
+  `library_take` a skill again to get its newest version.
 - The board is your own backlog. `board_add(from_role="<ROLE_NAME>", title=..., body=...)` work the
   user asks for that you will not start now; pass its `card_id` to `spawn_subagent` when you start it
   (the card follows the sub-agent). A card in in_progress is held by the person and agent that took it:

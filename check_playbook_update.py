@@ -234,6 +234,29 @@ async def main():
         r = await c.post(f"/api/sessions/{uuid.uuid4()}/playbook/update", json={"template": "agent"})
         check("unknown session is 404", r.status_code == 404, r.text)
 
+        # The recorded template wins over the dashboard's pick; taken library skills stay byte-for-byte.
+        cwd2 = tempfile.mkdtemp()
+        lib = ("## Library skills\n\n<!-- library:x v2 -->\n### x\nWhen to use: w\n## Reporting\n"
+               "<ROLE_NAME> kept\n<!-- /library:x -->\n")
+        for tpl, name in (("surveyor", "scout"), ("agent", "worker")):
+            sid2 = str(uuid.uuid4())
+            so.register_session(sid2, name, cwd=cwd2, model="claude-opus-5")
+            so.set_session_template(sid2, tpl)
+            text = so._template_skill(tpl).replace("<ROLE_NAME>", name)
+            p = so._skill_path(cwd2, name)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            head, secs = so._md_sections(text)
+            stale = head + "## Mine\n\nown\n\n" + "".join(t for _, t in secs[:-1])   # last section missing
+            p.write_text(stale.rstrip("\n") + "\n\n" + lib, encoding="utf-8")
+            r = await c.post(f"/api/sessions/{sid2}/playbook/update", json={"template": "director", "apply": True})
+            new = p.read_text(encoding="utf-8")
+            check(f"recorded template {tpl!r} is used, not the requested 'director'",
+                  r.status_code == 200 and r.json()["changed"] and r.json()["template"] == tpl and r.json()["template_guess"] == tpl
+                  and "— director" not in new and (tpl != "surveyor" or "— surveyor" in new), r.text[:200])
+            check(f"{tpl}: the Library skills section is kept byte-for-byte at the end",
+                  new.endswith("\n\n" + lib) and new.count("## Library skills") == 1
+                  and secs[-1][1] in new and "## Mine" in new, repr(new[-300:]))
+
         written = sorted(p.relative_to(CWD).as_posix() for p in Path(CWD).rglob("*") if p.is_file())
         check("only the playbook copies and their backups were written",
               written == sorted(f"{r}/skills/dir/{f}" for r in so.CLI_SKILL_ROOTS
