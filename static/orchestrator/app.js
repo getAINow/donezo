@@ -665,8 +665,8 @@ let ACTIVE = -1;      // tab đang xem; -1 = màn Home
 // Trang toàn màn của shell ("settings"), đè lên Home/pane; "" = không có. Workspace
 // đang mở vẫn sống bên dưới (iframe chỉ bị ẩn) để quay lại không phải tải lại terminal.
 let VIEW = "";
-const SUBS = { settings: ["connections", "tools", "performance", "removed", "general"] };
-const SUB = { settings: "connections" };
+const SUBS = { settings: ["connections", "tools", "performance", "removed", "general"], librarian: ["librarian"] };
+const SUB = { settings: "connections", librarian: "librarian" };
 
 function shellLoad() {
   try { return JSON.parse(localStorage.getItem("orch-shell")) || {}; } catch { return {}; }
@@ -758,7 +758,7 @@ function renderPanes() {
   const home = ACTIVE < 0 || !OPEN.length;
   $("ws-list-view").hidden = !home || !!VIEW;
   box.hidden = home || !!VIEW;
-  $("settings-view").hidden = VIEW !== "settings";
+  for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== VIEW + "-view";
   for (const b of document.querySelectorAll(".sb-item[data-view]")) {
     const on = b.dataset.view === (VIEW || (home ? "home" : ""));
     b.classList.toggle("active", on);
@@ -890,11 +890,18 @@ const PAGE_ENTER = {
   performance: () => { showMsg("perf-msg", "Measuring…", true); perfLoad(); },
   removed: () => { showMsg("unreg-msg", "Looking…", true); unregLoad(); },
   general: () => notifySync(),   // permission may have changed in the address bar
+  librarian: () => {
+    $("lbr-msg").textContent = "";
+    lbrLoad().catch((e) => showMsg("lbr-msg", "Error: " + e, false));
+    skillLoad().catch((e) => console.error(e));
+    if (document.readyState === "complete") lbrSSE(); else window.addEventListener("load", lbrSSE, { once: true });
+  },
 };
 // Rời tab/mục: dừng poll Performance và xoá token gõ dở — đúng việc các hàm *Close của modal cũ làm.
 const PAGE_LEAVE = {
   performance: () => clearTimeout(perfT),
   connections: () => { $("mcp-token").value = ""; },
+  librarian: () => { lbrES?.close(); lbrES = null; clearTimeout(lbrT); },
 };
 function pageLeave() {
   if (!VIEW) return;
@@ -919,6 +926,89 @@ function openPage(view, sub) {
   PAGE_ENTER[sub]();
 }
 window.openPage = openPage;
+
+// ── Librarian (shell) ───────────────────────────────────────────────────────
+// One agent per computer, in a reserved workspace no pane opens. So its terminal is the agent card's
+// terminal component (cvTerms/startTerm) mounted straight into this page under the key "lib".
+let lbrES = null, lbrT = 0;   // live updates while the page is shown; debounce of the status reload
+async function lbrLoad() {
+  const r = await api("/api/librarian");
+  $("lbr-empty").hidden = r.exists;
+  $("lbr-main").hidden = !r.exists;
+  if (!r.exists) return;
+  $("lbr-status").innerHTML = badge(esc(r.session.status), r.session.status === "running" ? "b-blue" : "b-gray");
+  if (cvTerms.lib && cvTerms.lib.sid !== r.session.id) destroyTerm("lib");
+  if (cvTerms.lib) return;
+  const t = cvTerms.lib = { sid: r.session.id, key: "lib", started: false, term: null, fit: null, ws: null,
+                            host: Object.assign(document.createElement("div"), { className: "term-host" }) };
+  termRO.observe(t.host);
+  $("lbr-term").appendChild(t.host);
+  startTerm(t);
+}
+function lbrReconnect() { destroyTerm("lib"); lbrLoad().catch((e) => console.error(e)); }
+// The shell has no SSE of its own (see the boot): this page opens one only while it is shown.
+function lbrSSE() {
+  if (lbrES || VIEW !== "librarian") return;
+  lbrES = new EventSource("/api/events?workspace_id=_library");
+  lbrES.onmessage = (m) => {
+    let ev = null;
+    try { ev = JSON.parse(m.data); } catch { return; }   // keepalive
+    if (ev.type === "library") return skillLoad().catch((e) => console.error(e));
+    if (ev.type === "meter" || ev.type === "run_event") return;
+    clearTimeout(lbrT);
+    lbrT = setTimeout(() => lbrLoad().catch((e) => console.error(e)), 300);
+  };
+}
+const lbrErr = (e) => { try { return JSON.parse(e).error || String(e); } catch { return String(e); } };
+async function lbrCreate(btn, msg) {
+  btn.disabled = true;
+  try { await api("/api/librarian", "POST"); }
+  catch (e) { showMsg(msg, "Could not create the librarian: " + lbrErr(e), false); return false; }
+  finally { btn.disabled = false; }
+  $(msg).textContent = "";
+  if (VIEW === "librarian") await lbrLoad();
+  return true;
+}
+// The pane's Knowledge tab points here: ask the shell, or follow the link when the pane is alone.
+function lbrOpen() {
+  if (!PANE) { openPage("librarian"); return false; }
+  if (parent === window) return true;
+  parent.postMessage({ t: "librarian" }, location.origin);
+  return false;
+}
+
+// Dialog on app open (shell only): no librarian yet and the user did not turn the question off.
+async function lbrPrompt() {
+  const r = await api("/api/librarian").catch(() => null);
+  if (!r || r.exists || !r.prompt || document.querySelector(".modal-overlay:not([hidden])")) return;
+  $("lbr-modal").hidden = false;
+  $("lbr-m-create").focus();
+}
+// The tick is stored before either button acts. false = not stored, the dialog stays open.
+async function lbrStoreOff() {
+  if (!$("lbr-m-off").checked) return true;
+  try { await api("/api/librarian/prompt", "POST", { show: false }); return true; }
+  catch (e) { showMsg("lbr-m-msg", "Could not save that choice: " + lbrErr(e), false); return false; }
+}
+async function lbrNotNow() {
+  if (await lbrStoreOff()) $("lbr-modal").hidden = true;
+}
+async function lbrModalCreate(btn) {
+  btn.disabled = true;   // before the first await: a double click must still send one POST
+  const stored = await lbrStoreOff();
+  btn.disabled = false;
+  if (!stored || !(await lbrCreate(btn, "lbr-m-msg"))) return;
+  $("lbr-modal").hidden = true;
+  openPage("librarian");
+}
+function lbrTrap(e) {
+  if (e.key !== "Tab") return;
+  const f = [...$("lbr-modal").querySelectorAll("button, input")];
+  const i = f.indexOf(document.activeElement), j = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i + 1) % f.length;
+  e.preventDefault(); f[j].focus();
+}
+window.lbrCreate = lbrCreate; window.lbrReconnect = lbrReconnect; window.lbrOpen = lbrOpen;
+window.lbrNotNow = lbrNotNow; window.lbrModalCreate = lbrModalCreate; window.lbrTrap = lbrTrap;
 
 
 // Workspace đang mở = gần như chắc chắn là chỗ người dùng muốn thêm agent → chọn sẵn.
@@ -968,6 +1058,7 @@ function palItems() {
   const actions = [
     A("New agent", "plus", "", newAgent),
     A("Go Home", "home", "", goHome),
+    A("Librarian", "book", "", () => openPage("librarian")),
     A("MCP servers / Connections", "plug", "Settings", mcpOpen),
     A("Media tools", "wrench", "Settings", toolsOpen),
     A("Performance", "gauge", "Settings", perfOpen),
@@ -2900,6 +2991,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("busy-modal").hidden) busyClose();
   if (e.key === "Escape" && !$("pb-modal").hidden) pbClose();
   if (e.key === "Escape" && !$("sm-modal").hidden) smClose();
+  if (e.key === "Escape" && !$("lbr-modal").hidden) lbrNotNow();
 });
 
 // Nút trong danh sách: tên đi qua data-attribute, không qua inline onclick.
@@ -3413,7 +3505,6 @@ function switchTab(name) {
   }
   if (name === "team") teamLoad().catch((e) => console.error(e));
   if (name === "knowledge") kgLoad().catch((e) => console.error(e));
-  if (name === "knowledge") skillLoad().catch((e) => console.error(e));
   if (name === "board") boardLoad().catch((e) => console.error(e));
   // Transcript đang là cột của Activity: rời tab thì đóng, kẻo drawer kẹt trong tab bị ẩn.
   if (name !== "history" && $("drawer").parentElement === $("tab-history")) closeDrawer();
@@ -4625,7 +4716,7 @@ function connectSSE() {
     // Đồng hồ vá tại chỗ, KHÔNG refresh (xem meterLive).
     if (ev && ev.type === "meter") return meterLive(ev);
     if (ev && ev.type === "plan_usage") return renderPlan(ev.plan);
-    if (ev && ev.type === "library") { if (!$("tab-knowledge").hidden) skillLoad().catch((e) => console.error(e)); return; }
+    if (ev && ev.type === "library") return;   // the skill list is on the shell's Librarian page
     if (ev && ev.type === "run_event") { appendLiveEvent(ev); teamLive(ev); }  // live, không refetch
     if (ev && ev.type === "team" && selSid && INSP_TEAM && INSP_TEAM.sid === selSid) inspTeamLoad(selSid, true);
     // run_event là từng bước của run, chỉ drawer cần (đã append ở trên). Refresh theo nó là 6
@@ -4770,6 +4861,7 @@ if (PANE) {
     if (e.origin !== location.origin) return;
     if ((e.data || {}).t === "gone") closeWs(e.data.ws);
     else if ((e.data || {}).t === "palette") palOpen();
+    else if ((e.data || {}).t === "librarian") openPage("librarian");
   });
   window.addEventListener("keydown", (e) => { if (palKey(e)) palOpen(); }, { capture: true });
   $("pal-kbd").textContent = /Mac|iP(hone|ad|od)/.test(navigator.platform) ? "⌘K" : "Ctrl K";
@@ -4802,6 +4894,7 @@ if (PANE) {
   loadTemplates();
   agyLiveLoad();      // model agy thật của máy này cho form spawn
   toolsBadge();
+  lbrPrompt();
   // Màn Home hiện số session mỗi workspace — poll nhẹ, không cần SSE (xem trên).
   setInterval(() => { if (ACTIVE < 0 && !document.hidden) refreshAll(); }, 5000);
 }

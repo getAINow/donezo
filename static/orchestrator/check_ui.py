@@ -367,7 +367,7 @@ gaps = set(re.findall(pat, JS + HTML))
 if "window.focusNode = focusNode" not in JS or 'id="win-list"' not in HTML:
     gaps.add("focusNode and the window list stay: rows, Show and the palette use them")
 if 'const SUBS = { settings: [' not in JS:
-    gaps.add("Settings must be the only full-screen page: SUBS is what openPage trusts")
+    gaps.add("SUBS must list every full-screen page (Settings, Librarian): it is what openPage trusts")
 if "if (view && !SUBS[view]) { ACTIVE = -1; shellSave(); }" not in JS:
     gaps.add("a stale ?view=studio or stored shell state must land on Home")
 check("the find box and Studio stay gone", gaps,
@@ -784,7 +784,7 @@ if "notify" in pane or "notifySync();" not in shell or "if (PANE || !SUBS[view])
 check("desktop notifications: final outcomes only, shell only, permission from the switch", gaps,
       "one notification per outcome, asked for by a click")
 
-# 23 · Skill library (Knowledge tab): read-only, and agent-written text is escaped. Mất một mảnh là
+# 23 · Skill library (Librarian page): read-only, and agent-written text is escaped. Mất một mảnh là
 # skill rỗng không có trạng thái trống, hoặc một thẻ <img> trong thân skill chạy trong dashboard.
 gaps = set()
 for need in ('id="skill-list"', 'id="skill-empty"', "Skill library", "ask the librarian in its terminal",
@@ -795,15 +795,51 @@ for need in ('id="skill-list"', 'id="skill-empty"', "Skill library", "ask the li
 lib = JS[JS.index("let SKILLS = "):JS.index('window.addEventListener("resize", () => {\n  if (!kg')]
 if re.search(r'api\([^)]*,\s*"(POST|PUT|DELETE|PATCH)"|method:|<button[^>]*onclick|<a |<input|<textarea|<form', lib):
     gaps.add("the library view must only GET and draw no action, link or field")
-if 'ev.type === "library"' not in JS or 'name === "knowledge") skillLoad()' not in tabs:
-    gaps.add("the library must load with the tab and on the SSE library event")
+page = HTML[HTML.index('id="librarian-view"'):HTML.index('<div id="ws-detail-view"')]
+know = HTML[HTML.index('<div id="tab-knowledge"'):HTML.index('<div id="tab-history"')]
+if 'id="skill-list"' not in page or "skill-" in know.replace("skill-ptr", ""):
+    gaps.add("the skill list lives on the Librarian page, not in the Knowledge tab")
+if "Skills shared across workspaces are on the" not in know or "lbrOpen()" not in know:
+    gaps.add("the Knowledge tab keeps one line pointing to the Librarian page")
+enter = JS[JS.index("const PAGE_ENTER = {"):JS.index("const PAGE_LEAVE = {")]
+if 'ev.type === "library") return skillLoad()' not in JS or "skillLoad()" not in enter[enter.index("librarian:"):]:
+    gaps.add("the library must load with the Librarian page and on the SSE library event")
 for field in ("d.text", "x)", "src.rationale", "u.agent", "u.reason", "k.when_to_use", "k.name"):
     if not re.search(r"esc\([^`]*" + re.escape(field), lib):
         gaps.add(f"{field} must go through esc()")
 if "innerHTML" in lib and lib.count("innerHTML") != 1 or "marked" in lib or "DOMPurify" in lib:
     gaps.add("skill text is shown as escaped plain text, never rendered as markdown/HTML")
-check("skill library: read-only, loaded with the tab and on the library event, text escaped", gaps,
+check("skill library: read-only, loaded with the Librarian page and on the library event, text escaped", gaps,
       "a skill body with markup runs in the dashboard, or the view gains a button that changes the library")
+
+# 24 · Librarian: a page in the sidebar and the palette, its terminal mounted in the shell (it is in no
+# workspace a pane could open), and the dialog asked only by the top window. In a pane it would show
+# once per open workspace, and twice over the same Create button.
+gaps = set()
+for need in ('id="lbr-btn" class="sb-item" data-view="librarian"', 'id="librarian-view" class="page"',
+             'id="lbr-term" class="term-slot"', "Create the librarian", "Create your librarian?",
+             "Don't show this again", "The librarian learns how your agents work, across all your workspaces",
+             "It changes nothing without asking you."):
+    if need not in HTML:
+        gaps.add(f"index.html needs {need}")
+side = HTML[HTML.index('id="tools-btn"'):HTML.index('id="ws-tabs"')]
+if 'id="lbr-btn"' not in side:
+    gaps.add("the Librarian entry sits between Settings and the workspace list")
+if 'A("Librarian", "book", "", () => openPage("librarian"))' not in JS:
+    gaps.add("the command palette needs a Librarian action")
+if "lbrPrompt();" not in shell or "lbrPrompt" in pane:
+    gaps.add("only the top window (never a ?pane=1 iframe) asks to create the librarian")
+prompt = JS[JS.index("async function lbrPrompt("):JS.index("async function lbrStoreOff(")]
+if "r.exists || !r.prompt" not in prompt or '.modal-overlay:not([hidden])' not in prompt:
+    gaps.add("the dialog shows only with no librarian, the prompt on, and no other modal open")
+if '!$("lbr-modal").hidden) lbrNotNow()' not in JS or 'onkeydown="lbrTrap(event)"' not in HTML:
+    gaps.add("the dialog closes on Escape (= Not now) and keeps Tab inside")
+if 'api("/api/librarian/prompt", "POST", { show: false })' not in JS:
+    gaps.add("Don't show this again is stored on the server, per computer")
+if "startTerm(t)" not in JS[JS.index("async function lbrLoad("):JS.index("function lbrReconnect(")]:
+    gaps.add("the Librarian page mounts the agent card's terminal component")
+check("librarian: page, palette, terminal, dialog in the top window only", gaps,
+      "the librarian cannot be made or talked to, or the dialog shows in every pane")
 
 if fails:
     print("\n" + "\n\n".join(fails))
