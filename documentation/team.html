@@ -237,15 +237,15 @@ and cards already on another board here, are skipped and counted. Each board's f
 under a <code>board</code> folder in the workspace's folder (for the default workspace, next to Donezo's
 database).</p>
 
-<h2 id="library">The skill library and the surveyor</h2>
+<h2 id="library">The skill library and the librarian</h2>
 <p>The skill library holds general knowledge your agents have learned, written as skills. It is one library for
 the whole computer: every workspace reads the same skills. Each skill has a name, a line that says when to use it,
 its sources and a version number.</p>
 <ul>
-  <li><strong>The surveyor fills it.</strong> Create an agent with the <span class="ui">surveyor</span> playbook and
-    talk to it in its terminal: name the agents and the topic to survey, for example security or backend setup. It
+  <li><strong>The librarian fills it.</strong> There is one librarian for the whole computer, outside your workspaces, and it can read and ask the agents
+    of every workspace. Talk to it in its terminal: name the agents and the topic to survey, for example security or backend setup. It
     reads what those agents recorded, asks them only to fill gaps, and shows you a draft.</li>
-  <li><strong>You approve in the chat.</strong> The surveyor saves a skill only after you say yes in its terminal.
+  <li><strong>You approve in the chat.</strong> The librarian saves a skill only after you say yes in its terminal.
     Ask it there to explain a skill, change it, remove it or bring back an earlier version. A message from another
     agent cannot approve anything: a save in a turn that you did not type is refused.</li>
   <li><strong>New agents choose.</strong> A new <span class="ui">director</span> or <span class="ui">agent</span> is
@@ -255,7 +255,7 @@ its sources and a version number.</p>
   <li><strong>Nothing is lost.</strong> Every save keeps the earlier versions, and a removed skill is kept aside.</li>
 </ul>
 <p>The <span class="ui">Skill library</span> section of the Knowledge tab shows the skills, their text and earlier
-versions, and which agents took or declined each one. It is read-only: every change goes through the surveyor.
+versions, and which agents took or declined each one. It is read-only: every change goes through the librarian.
 A skill is approved by reading it, not by a test, so check a draft before you say yes. Agents that existed before
 a skill was saved are not shown the list; ask one to look at the library if you want it to take a skill.</p>
 
