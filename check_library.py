@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Guards for the skill library and the surveyor role.
+"""Guards for the skill library and the librarian role.
 
 Runs the real MCP tools (signal_mcp.library_*), the real /api/sessions/spawn route and the real store
 against a throwaway database and library folder; the CLI is a dry run, nothing is started. What can
 go wrong quietly:
-  - someone other than the surveyor writing the library, or the surveyor writing it in a turn that
-    another agent or the system started (only the user approves, in the surveyor's terminal);
+  - someone other than the librarian writing the library, or the librarian writing it in a turn that
+    another agent or the system started (only the user approves, in the librarian's terminal);
   - a save overwriting the previous version, or a remove deleting a skill for good;
   - a name escaping the library folder, a body over the cap, a personal path in a shared skill;
   - the library differing between workspaces;
-  - a surveyor forgetting it is one after a restart.
+  - a librarian forgetting it is one after a restart, or a second one being made;
+  - the librarian's workspace showing up as a user workspace, or the librarian reading, signalling or
+    being signalled outside the rules (case k).
 
     python3 check_library.py
 """
@@ -75,13 +77,13 @@ so.register_session("dir-2", "lead", cwd=str(PROJ), workspace_id=WS2)
 so.set_session_template("dir-2", "director")
 so.register_session("sub-1", "lead-sub-feature", cwd=str(PROJ), workspace_id=WS2)
 team._set_team("sub-1", "dir-2", "subagent")
-SURV = {}     # filled by case_a: the surveyor made through /api/sessions/spawn
+SURV = {}     # filled by case_a: the librarian made through POST /api/librarian
 
 BODY = "1. Reproduce first.\n2. Fix the root cause once.\n3. Prove it on the real interface."
 
 
 def user_turn(sid):
-    """The surveyor's terminal is open and the user typed this turn (no signal started it)."""
+    """The librarian's terminal is open and the user typed this turn (no signal started it)."""
     so._WRITERS[sid] = so.terminal_writer(None, True)
 
 
@@ -100,32 +102,58 @@ async def save(role, name="debug-loop", when="When a bug comes back after a fix.
                                          sources=list(sources), rationale=rationale)
 
 
+def librarians():
+    return [s for s in so.list_sessions() if s["template"] == "librarian"]
+
+
 async def case_a():
     import httpx
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
                                  base_url="http://test") as c:
         r = await c.get("/api/skills/templates")
-        check("a) /api/skills/templates offers the surveyor role",
-              "surveyor" in [t["name"] for t in r.json()], r.text[:300])
-        r = await c.post("/api/sessions/spawn", json={"name": "scout-1", "template": "surveyor", "cwd": str(PROJ),
-                                             "workspace_id": WS1})
+        check("a) /api/skills/templates (New agent) no longer offers the librarian role",
+              r.status_code == 200 and "librarian" not in [t["name"] for t in r.json()]
+              and "agent" in [t["name"] for t in r.json()], r.text[:300])
+        g0 = (await c.get("/api/librarian")).json()
+        check("a) GET /api/librarian before: exists false, prompt true",
+              g0 == {"exists": False, "session": None, "prompt": True}, str(g0))
+        r = await c.post("/api/librarian")
+        again = await c.post("/api/librarian")
+        g1 = (await c.get("/api/librarian")).json()
     s = r.json()
-    SURV.update(id=s.get("id"), name="scout-1")
-    pb = PROJ / ".claude" / "skills" / "scout-1" / "SKILL.md"
+    SURV.update(id=s.get("id"), name="librarian", cwd=s.get("cwd"))
+    check("a) POST /api/librarian makes one named librarian in the reserved workspace, under DB_DIR",
+          r.status_code == 200 and s.get("name") == "librarian" and s.get("workspace_id") == so.LIBRARY_WORKSPACE
+          and s.get("cwd") == str(so.DB_DIR / "librarian") and s.get("model") == "", r.text[:300])
+    check("a) a second POST returns the same librarian; GET reports it",
+          again.status_code == 200 and again.json().get("id") == s.get("id") and len(librarians()) == 1
+          and g1 == {"exists": True, "session": {"id": s.get("id"), "name": "librarian", "status": "idle"},
+                     "prompt": True}, f"{again.text[:200]} {g1}")
+    async with client() as c:
+        two = await asyncio.gather(c.post("/api/librarian"), c.post("/api/librarian"))
+    check("a) two concurrent POSTs still leave exactly one librarian",
+          [x.json().get("id") for x in two] == [s.get("id")] * 2 and len(librarians()) == 1, str(librarians()))
+    pb = Path(s.get("cwd") or TMP) / ".claude" / "skills" / "librarian" / "SKILL.md"
     text = pb.read_text(encoding="utf-8") if pb.exists() else ""
-    check("a) spawn with template=surveyor installs the surveyor playbook with the name filled in",
-          r.status_code == 200 and "# scout-1 — surveyor" in text and "<ROLE_NAME>" not in text
-          and (PROJ / ".agents" / "skills" / "scout-1" / "SKILL.md").exists(), r.text[:300])
-    check("a) the session records its template", so.get_session(s.get("id"))["template"] == "surveyor",
+    check("a) it gets the librarian playbook with the name filled in",
+          "# librarian — librarian" in text and "<ROLE_NAME>" not in text
+          and (Path(s.get("cwd") or TMP) / ".agents" / "skills" / "librarian" / "SKILL.md").exists(), text[:300])
+    check("a) the session records its template", so.get_session(s.get("id"))["template"] == "librarian",
           str(so.get_session(s.get("id"))))
-    r = await signal_mcp.library_list(from_role="scout-1")
+    async with client() as c:
+        r = await c.post("/api/librarian/prompt", json={"show": False})
+        bad = await c.post("/api/librarian/prompt", json={"show": "no"})
+    check("a) POST /api/librarian/prompt stores the flag; a non-bool is refused",
+          r.json() == {"prompt": False} and so.get_setting("librarian_prompt") == "off" and bad.status_code == 400,
+          f"{r.text} {bad.status_code}")
+    r = await signal_mcp.library_list(from_role="librarian")
     check("a) an empty library says so in a sentence", r == "The skill library is empty.", r)
 
 
 async def case_b():
     sid = SURV["id"]
     user_turn(sid)
-    r = await save("scout-1")
+    r = await save("librarian")
     d = LIB / "debug-loop"
     src = json.loads((d / "source.json").read_text(encoding="utf-8")) if (d / "source.json").exists() else {}
     skill = (d / "SKILL.md").read_text(encoding="utf-8") if (d / "SKILL.md").exists() else ""
@@ -133,35 +161,35 @@ async def case_b():
           "version 1" in r and skill.startswith("---\nname: debug-loop\n")
           and 'description: "When a bug comes back after a fix."' in skill and BODY in skill
           and src.get("version") == 1 and src.get("sources") == ["agent builder: decision 3"]
-          and src.get("saved_at", "").endswith("Z") and "scout-1" in src.get("saved_by", "")
-          and WS1 in src.get("saved_by", "") and src.get("rationale") == "holds anywhere", f"{r} {src}")
-    r = await save("scout-1", body=BODY + "\n4. Add a test.", sources=["verified task st_1"])
+          and src.get("saved_at", "").endswith("Z") and "librarian" in src.get("saved_by", "")
+          and so.LIBRARY_WORKSPACE in src.get("saved_by", "") and src.get("rationale") == "holds anywhere", f"{r} {src}")
+    r = await save("librarian", body=BODY + "\n4. Add a test.", sources=["verified task st_1"])
     src = json.loads((d / "source.json").read_text(encoding="utf-8"))
     check("b) a second save is version 2 and versions/1 keeps the first",
           "version 2" in r and src["version"] == 2 and (d / "versions" / "1" / "SKILL.md").exists()
           and "4. Add a test." not in (d / "versions" / "1" / "SKILL.md").read_text(encoding="utf-8")
           and json.loads((d / "versions" / "1" / "source.json").read_text(encoding="utf-8"))["version"] == 1, r)
-    r = await signal_mcp.library_read(from_role="scout-1", name="debug-loop", version=1)
+    r = await signal_mcp.library_read(from_role="librarian", name="debug-loop", version=1)
     check("b) library_read of version 1 returns the first text and its sources",
           BODY in r and "4. Add a test." not in r and "agent builder: decision 3" in r, r)
-    r = await signal_mcp.library_read(from_role="scout-1", name="debug-loop")
+    r = await signal_mcp.library_read(from_role="librarian", name="debug-loop")
     check("b) library_read of the current version returns version 2", "4. Add a test." in r and "verified task st_1" in r, r)
 
 
 async def case_c():
-    r = await signal_mcp.library_restore(from_role="scout-1", name="debug-loop", version=1)
-    cur = await signal_mcp.library_read(from_role="scout-1", name="debug-loop")
+    r = await signal_mcp.library_restore(from_role="librarian", name="debug-loop", version=1)
+    cur = await signal_mcp.library_read(from_role="librarian", name="debug-loop")
     check("c) restoring version 1 makes it current as version 3, version 2 kept",
           "current version 3" in r and "4. Add a test." not in cur
           and (LIB / "debug-loop" / "versions" / "2" / "SKILL.md").exists(), f"{r} {cur[:200]}")
-    r = await signal_mcp.library_remove(from_role="scout-1", name="debug-loop")
-    lst = await signal_mcp.library_list(from_role="scout-1")
+    r = await signal_mcp.library_remove(from_role="librarian", name="debug-loop")
+    lst = await signal_mcp.library_list(from_role="librarian")
     gone = list((LIB / ".removed").glob("debug-loop-*"))
     check("c) remove takes it out of the list and keeps it under .removed",
           r.startswith("Removed") and "debug-loop" not in lst and len(gone) == 1
           and (gone[0] / "SKILL.md").exists() and (gone[0] / "versions" / "2").exists(), f"{r} {lst} {gone}")
-    r = await signal_mcp.library_restore(from_role="scout-1", name="debug-loop")
-    lst = await signal_mcp.library_list(from_role="scout-1")
+    r = await signal_mcp.library_restore(from_role="librarian", name="debug-loop")
+    lst = await signal_mcp.library_list(from_role="librarian")
     check("c) restore brings the removed skill back with its versions",
           r.startswith("Restored") and '"debug-loop"' in lst and '"version": 3' in lst
           and (LIB / "debug-loop" / "versions" / "2").exists(), f"{r} {lst}")
@@ -180,29 +208,29 @@ async def case_d():
     refused["agent remove"] = await signal_mcp.library_remove(from_role="builder", name="debug-loop")
     refused["director restore"] = await signal_mcp.library_restore(from_role="lead", name="debug-loop", version=1)
     signal_turn(sid)
-    refused["signal-started terminal turn"] = await save("scout-1", name="other")
-    refused["signal-started remove"] = await signal_mcp.library_remove(from_role="scout-1", name="debug-loop")
-    refused["signal-started restore"] = await signal_mcp.library_restore(from_role="scout-1", name="debug-loop", version=1)
+    refused["signal-started terminal turn"] = await save("librarian", name="other")
+    refused["signal-started remove"] = await signal_mcp.library_remove(from_role="librarian", name="debug-loop")
+    refused["signal-started restore"] = await signal_mcp.library_restore(from_role="librarian", name="debug-loop", version=1)
     so._WRITERS[sid] = {"kind": "run"}
-    refused["background run"] = await save("scout-1", name="other")
+    refused["background run"] = await save("librarian", name="other")
     so._WRITERS.pop(sid)
-    refused["no terminal"] = await save("scout-1", name="other")
+    refused["no terminal"] = await save("librarian", name="other")
     user_turn(sid)
-    refused["empty sources"] = await save("scout-1", name="other", sources=[])
-    refused["blank sources"] = await save("scout-1", name="other", sources=["  "])
+    refused["empty sources"] = await save("librarian", name="other", sources=[])
+    refused["blank sources"] = await save("librarian", name="other", sources=["  "])
     for bad in ("../x", "UPPER", "a" * 49, "", "-x", "a/b", ".removed"):
-        refused[f"name {bad!r}"] = await save("scout-1", name=bad)
-    refused["body lines"] = await save("scout-1", name="other", body="x\n" * 121)
-    refused["body chars"] = await save("scout-1", name="other", body="x" * 8001)
-    refused["when_to_use chars"] = await save("scout-1", name="other", when="w" * 401)
+        refused[f"name {bad!r}"] = await save("librarian", name=bad)
+    refused["body lines"] = await save("librarian", name="other", body="x\n" * 121)
+    refused["body chars"] = await save("librarian", name="other", body="x" * 8001)
+    refused["when_to_use chars"] = await save("librarian", name="other", when="w" * 401)
     for path in ("/home/someone/project", "/Users/ann/code", "C:\\Users\\bob\\repo"):
-        refused[f"path {path}"] = await save("scout-1", name="other", body=f"Look in {path} first.")
+        refused[f"path {path}"] = await save("librarian", name="other", body=f"Look in {path} first.")
     bad = {k: v for k, v in refused.items() if not v.startswith("⛔")}
     check("d) every refusal case is refused", not bad, str(bad))
     check("d) refusals change nothing on disk", tree() == before, f"{before} → {tree()}")
     approve = [refused[k] for k in ("signal-started terminal turn", "signal-started remove", "background run",
                                     "no terminal")]
-    check("d) a refused surveyor is told only the user can approve, in its terminal",
+    check("d) a refused librarian is told only the user can approve, in its terminal",
           all("only the user can approve this, in your terminal" in r for r in approve), str(approve))
     check("d) no terminal: told to ask the user to open it", "terminal is not open" in refused["no terminal"],
           refused["no terminal"])
@@ -211,7 +239,7 @@ async def case_d():
           and "400" in refused["when_to_use chars"], str([refused["body lines"], refused["when_to_use chars"]]))
     check("d) a personal path asks to remove project details",
           all("project details" in refused[k] for k in refused if k.startswith("path")), str(refused))
-    check("d) a non-surveyor is told it can only list and read", "only the surveyor" in refused["agent"],
+    check("d) a non-librarian is told it can only list and read", "only the librarian" in refused["agent"],
           refused["agent"])
 
 
@@ -247,7 +275,7 @@ def case_f():
 
 
 def case_g():
-    """A new process on the same DB still knows the surveyor and allows a user-typed save."""
+    """A new process on the same DB still knows the librarian, keeps the prompt flag and allows a user-typed save."""
     code = f"""
 import asyncio, sys
 sys.path.insert(0, {str(HERE)!r})
@@ -259,17 +287,23 @@ signal_mcp._INPROC = True
 sid = {SURV['id']!r}
 so._WRITERS[sid] = so.terminal_writer(None, True)
 print(so.get_session(sid)["template"])
-print(asyncio.run(signal_mcp.library_save(from_role="scout-1", name="after-restart", when_to_use="When.",
+print(asyncio.run(signal_mcp.library_save(from_role="librarian", name="after-restart", when_to_use="When.",
                                           body="Body.", sources=["s"])))
+from starlette.testclient import TestClient
+print(TestClient(so.build_app()).get("/api/librarian").json())
 """
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
                        env=os.environ)
-    check("g) after a restart the session is still a surveyor and may save in a user-typed turn",
-          r.stdout.splitlines()[:1] == ["surveyor"] and "Saved skill 'after-restart' version 1" in r.stdout,
+    check("g) after a restart the session is still a librarian and may save in a user-typed turn",
+          r.stdout.splitlines()[:1] == ["librarian"] and "Saved skill 'after-restart' version 1" in r.stdout,
+          r.stdout + r.stderr[-500:])
+    check("g) after a restart GET /api/librarian still has prompt false",
+          f"'exists': True, 'session': {{'id': '{SURV['id']}', 'name': 'librarian', 'status': 'idle'}}, "
+          f"'prompt': False" in r.stdout,
           r.stdout + r.stderr[-500:])
     old = so.get_session("agent-1")
     so.register_session("old-1", "old", cwd=str(PROJ), workspace_id=WS1)
-    check("g) a session without a recorded template is not a surveyor", so.get_session("old-1")["template"] == ""
+    check("g) a session without a recorded template is not a librarian", so.get_session("old-1")["template"] == ""
           and old["template"] == "agent", str(so.get_session("old-1")))
 
 
@@ -360,7 +394,10 @@ async def case_h():
             await spawn(c, "new-dir", cwd=repo, template="director")
             await spawn(c, "agy-agent", template="agent", model="agy")
             await spawn(c, "init-agent", template="agent")
-            await spawn(c, "scout-2", template="surveyor")
+            refused = [await spawn(c, "scout-2", template="librarian"),
+                       await spawn(c, "scout-3", template=next(iter(so.RENAMED_TEMPLATES))),
+                       await spawn(c, "librarian"),
+                       await spawn(c, "scout-4", template="agent", workspace_id=so.LIBRARY_WORKSPACE)]
             await spawn(c, "custom-1", init_prompt="Bạn là agent 'custom-1'. Do the custom job.")
             hidden = LIB.with_name("library-aside")
             LIB.rename(hidden)
@@ -379,7 +416,10 @@ async def case_h():
               and f'from_role="{name}", workspace_id="{WS1}"' in first, first[-700:])
         check(f"h) {name}: no extra queued message for the library",
               not any("SKILL LIBRARY" in m for m in queued(NEW[name].get("id"))), str(queued(NEW[name].get("id")))[-300:])
-    for name in ("scout-2", "custom-1"):
+    check("h) New agent refuses the librarian template (new and old name, or by name) and its workspace",
+          [r.status_code for r in refused] == [400, 400, 400, 404] and "POST /api/librarian" in refused[0].text
+          and not any(s["name"].startswith("scout-") for s in so.list_sessions()), str([r.text for r in refused]))
+    for name in ("custom-1",):
         check(f"h) {name} (template {NEW[name].get('template', '')!r}) gets no library list",
               name in FIRST and "SKILL LIBRARY" not in FIRST[name] and "debug-loop" not in FIRST[name]
               and not any("debug-loop" in m for m in queued(NEW[name].get("id"))), FIRST.get(name, "")[-300:])
@@ -418,7 +458,7 @@ async def case_i():
     check("i) the playbook frontmatter is unchanged",
           all(a.split("\n---\n", 1)[0] == b.split("\n---\n", 1)[0] for a, b in zip(after, before)))
     user_turn(SURV["id"])
-    await save("scout-1", body=BODY + "\n5. Version four.")
+    await save("librarian", body=BODY + "\n5. Version four.")
     r = await signal_mcp.library_take(from_role="new-agent", name="debug-loop")
     after = texts("new-agent")
     check("i) taking again after a new library version leaves one block, at the new version",
@@ -439,15 +479,15 @@ async def case_i():
         "take unknown": await signal_mcp.library_take(from_role="new-agent", name="no-such-skill"),
         "decline unknown": await signal_mcp.library_decline(from_role="new-agent", name="no-such-skill", reason="x"),
         "take bad name": await signal_mcp.library_take(from_role="new-agent", name="../x"),
-        "surveyor": await signal_mcp.library_take(from_role="scout-1", name="debug-loop"),
-        "surveyor decline": await signal_mcp.library_decline(from_role="scout-1", name="debug-loop", reason="x"),
+        "librarian": await signal_mcp.library_take(from_role="librarian", name="debug-loop"),
+        "librarian decline": await signal_mcp.library_decline(from_role="librarian", name="debug-loop", reason="x"),
         "team session": await signal_mcp.library_take(from_role="lead-sub-feature", name="debug-loop"),
         "no playbook": await signal_mcp.library_take(from_role="builder", name="debug-loop"),
     }
     bad = {k: v for k, v in refused.items() if not v.startswith("⛔")}
-    check("i) refusals: no reason, unknown skill, bad name, surveyor, team session, no playbook",
+    check("i) refusals: no reason, unknown skill, bad name, librarian, team session, no playbook",
           not bad and "reason is required" in refused["decline without reason"]
-          and "no playbook file" in refused["no playbook"] and "surveyor" in refused["surveyor"], str(bad or refused))
+          and "no playbook file" in refused["no playbook"] and "librarian keeps" in refused["librarian"], str(bad or refused))
     check("i) refusals change no playbook", texts("new-agent") == before)
     r = await signal_mcp.library_take(from_role="new-dir", name="debug-loop")
     check("i) another agent's take writes its own playbook, never the first agent's",
@@ -495,7 +535,7 @@ async def case_j():
     """Update playbook keeps the Library skills section byte-for-byte and uses the recorded template."""
     user_turn(SURV["id"])
     # a "## " heading inside a body: Update playbook must not treat it as a playbook section
-    await save("scout-1", name="sectioned", when="When a skill has its own headings.",
+    await save("librarian", name="sectioned", when="When a skill has its own headings.",
                body="## Steps\n\n1. One.\n\n\n## Reporting\n\nSay what you did.")
     await signal_mcp.library_take(from_role="new-agent", name="debug-loop")
     await signal_mcp.library_take(from_role="new-agent", name="sectioned")
@@ -513,18 +553,160 @@ async def case_j():
               and "(old wording)" not in new and lib.split_section(new)[1] == section
               and new.endswith(section) and "— director" not in new, r.text[:300])
         surv = so.get_session(SURV["id"])
-        sp = copies("scout-1")[0]
+        sp = copies("librarian", SURV["cwd"])[0]
         sp.write_text(sp.read_text(encoding="utf-8") + "\n## My notes\n\nmine\n", encoding="utf-8")
         r = await c.post(f"/api/sessions/{surv['id']}/playbook/update", json={"template": "agent", "apply": True})
         st = sp.read_text(encoding="utf-8")
-        check("j) Update playbook on a surveyor stays a surveyor playbook",
-              r.status_code == 200 and r.json().get("template") == "surveyor"
-              and r.json().get("template_guess") == "surveyor" and "# scout-1 — surveyor" in st
+        check("j) Update playbook on a librarian stays a librarian playbook",
+              r.status_code == 200 and r.json().get("template") == "librarian"
+              and r.json().get("template_guess") == "librarian" and "# librarian — librarian" in st
               and "## My notes" in st and "## Reporting" not in st, r.text[:300])
 
 
+def last_signal(to):
+    conn = so._conn()
+    row = conn.execute("SELECT * FROM signals WHERE to_session = ? ORDER BY id DESC LIMIT 1", (to,)).fetchone()
+    conn.close()
+    return dict(row) if row else {}
+
+
+async def case_k():
+    """The librarian lives in no user workspace, reads and signals all of them under their guards,
+    and only an agent it signalled can reach it."""
+    lib = so.get_session(SURV["id"])
+    so.register_session("shared-a", "shared", cwd=str(PROJ), workspace_id=WS1)
+    so.register_session("shared-b", "shared", cwd=str(PROJ), workspace_id=WS2)
+    so.register_session("uniq-b", "only-b", cwd=str(PROJ), workspace_id=WS2)
+    team.record_decision("shared", "Pin the parser version in one", "kiwi breaks", workspace_id=WS1)
+    team.record_decision("only-b", "Pin the parser version in two", "kiwi breaks", workspace_id=WS2)
+    L = so.LIBRARY_WORKSPACE
+    async with client() as c:
+        wl = (await c.get("/api/workspaces")).json()
+        home = (await c.get("/api/sessions")).json()
+        per = [(await c.get("/api/sessions", params={"workspace_id": w})).json() for w in (WS1, WS2)]
+        groups = (await c.get("/api/groups")).json()
+        fixed = [await c.delete(f"/api/workspaces/{L}"),
+                 await c.post(f"/api/workspaces/{L}", json={"name": "x"}),
+                 await c.post(f"/api/workspaces/{L}/suspend"),
+                 await c.post(f"/api/workspaces/{L}/group", json={"group_id": so.DEFAULT_GROUP}),
+                 await c.post(f"/api/sessions/{lib['id']}/workspace", json={"workspace_id": WS1}),
+                 await c.post("/api/sessions/agent-1/workspace", json={"workspace_id": L})]
+        named = await c.post("/api/workspaces", json={"name": "Library"})
+    check("k) the workspace list, Home and per-workspace session lists never show the reserved workspace "
+          "or the librarian",
+          L not in [w["id"] for w in wl] and {WS1, WS2} <= {w["id"] for w in wl}
+          and all(lib["id"] not in [s["id"] for s in rows] for rows in (home, *per))
+          and all(s["workspace_id"] != L for s in home) and any(s["id"] == "uniq-b" for s in home)
+          and next(g for g in groups if g["id"] == so.DEFAULT_GROUP)["workspaces"] == 3, f"{wl} {groups}")   # default, one, two
+    check("k) the reserved workspace cannot be deleted, renamed, suspended, regrouped, left or entered",
+          [r.status_code for r in fixed] == [400] * 6 and so.get_workspace(L)["status"] == "active"
+          and so.get_session(lib["id"])["workspace_id"] == L and so.get_session("agent-1")["workspace_id"] == WS1
+          and named.status_code == 200, str([(r.status_code, r.text[:80]) for r in fixed]))
+
+    agents = json.loads(await signal_mcp.list_agents(from_role="librarian"))
+    addr = {a["address"]: a["workspace"] for a in agents}
+    check("k) librarian list_agents: agents of every user workspace, labelled; no team session, not itself",
+          {"one/builder": "one", "one/shared": "one", "two/shared": "two", "two/only-b": "two",
+           "two/lead": "two"}.items() <= addr.items()
+          and not any(a["role"] in ("lead-sub-feature", "librarian") for a in agents), str(addr))
+    found = await signal_mcp.search_knowledge(from_role="librarian", query="parser version")
+    mine = await signal_mcp.search_knowledge(from_role="only-b", query="parser version")
+    check("k) librarian search_knowledge: decisions of both workspaces, labelled; an agent still sees only its own",
+          "[one] [decision] owner: shared" in found and "[two] [decision] owner: only-b" in found
+          and "Pin the parser version in two" in mine and "in one" not in mine and "[two]" not in mine,
+          f"{found} /// {mine}")
+
+    sent = await signal_mcp.send_signal(to_role="only-b", message="What breaks the parser?",
+                                        from_role="librarian", workspace_id=L)
+    row = last_signal("uniq-b")
+    amb = await signal_mcp.send_signal(to_role="shared", message="Which one?", from_role="librarian", workspace_id=L)
+    qual = await signal_mcp.send_signal(to_role="two/shared", message="Qualified question",
+                                        from_role="librarian", workspace_id=L)
+    check("k) a bare name unique to B is queued for that agent, stamped with B's workspace",
+          sent.startswith("Đã gửi signal") and row.get("message") == "What breaks the parser?"
+          and row.get("from_session") == "librarian" and row.get("workspace_id") == WS2, f"{sent} {row}")
+    check("k) a name in both workspaces is refused naming both; the qualified form is delivered",
+          amb.startswith("⛔") and "one/shared" in amb and "two/shared" in amb
+          and queued("shared-a") == [] and queued("shared-b") == ["Qualified question"], f"{amb} / {qual}")
+    rule = so._prepend_role(str(PROJ), "only-b", row.get("message", ""), "librarian", 1)
+    check("k) the agent is told to answer the librarian with a target that resolves",
+          'send_signal(to_role="librarian", from_role="only-b"' in rule, rule[-400:])
+    so.set_signal_status(row["id"], "processing")
+    reply = await signal_mcp.send_signal(to_role="librarian", from_role="only-b", message="[REPORT] the tokenizer")
+    back = last_signal(lib["id"])
+    check("k) its reply reaches the librarian's queue (as an answer, in B's workspace)",
+          reply.startswith("Đã gửi signal") and back.get("message") == "[REPORT] the tokenizer"
+          and back.get("workspace_id") == WS2 and back.get("expects_reply") == 0, f"{reply} {back}")
+    so.set_signal_status(row["id"], "done")
+    before = queued(lib["id"])
+    refused = [await signal_mcp.send_signal(to_role="librarian", from_role="builder", message="hi"),
+               await signal_mcp.send_signal(to_role="librarian", from_role="shared", message="hi"),
+               await signal_mcp.send_signal(to_role="librarian", from_role="shared", message="hi",
+                                            workspace_id=WS1),
+               await signal_mcp.send_signal(to_role=lib["id"], from_role="builder", message="hi",
+                                            workspace_id=WS1)]
+    ok_b = await signal_mcp.send_signal(to_role="librarian", from_role="shared", message="from two/shared",
+                                        workspace_id=WS2)
+    check("k) an agent the librarian never signalled cannot reach it; the one in B it signalled can",
+          all("không tìm thấy session" in r for r in refused) and queued(lib["id"]) == before + ["from two/shared"],
+          f"{refused} {ok_b}")
+    lists = [await signal_mcp.list_agents(from_role=n) for n in ("builder", "only-b")]
+    check("k) a normal agent's list_agents does not show the librarian and stays in its workspace",
+          all('"librarian"' not in x and '"role": "builder"' in lists[0] for x in lists)
+          and '"only-b"' not in lists[0] and '"builder"' not in lists[1], str(lists))
+
+    team.set_graph_mode(WS2, "enforced")
+    blocked = await signal_mcp.send_signal(to_role="two/lead", message="Graph?", from_role="librarian", workspace_id=L)
+    team.add_edge(WS2, "librarian", "lead")
+    allowed = await signal_mcp.send_signal(to_role="two/lead", message="Graph edge", from_role="librarian",
+                                           workspace_id=L)
+    team.set_graph_mode(WS2, "open")
+    check("k) an enforced handoff graph in B refuses the librarian until B has the edge librarian → lead",
+          "HANDOFF NOT ALLOWED" in blocked and allowed.startswith("Đã gửi signal"), f"{blocked} / {allowed}")
+    so.set_workspace_status(WS2, "suspended")
+    try:
+        await signal_mcp.send_signal(to_role="two/lead", message="Paused?", from_role="librarian", workspace_id=L)
+        lib_row = last_signal("dir-2")
+        await signal_mcp.send_signal(to_role="lead", message="Paused too?", from_role="only-b")
+        peer_row = last_signal("dir-2")
+        outs = [await so._process_signal_locked(r) for r in (lib_row, peer_row)]
+    finally:
+        so.set_workspace_status(WS2, "active")
+    check("k) with B suspended the librarian's signal waits exactly like an agent's in B",
+          lib_row.get("message") == "Paused?" and peer_row.get("message") == "Paused too?"
+          and [(o["status"], o["reason"]) for o in outs] == [("skipped", "workspace suspended")] * 2
+          and last_signal("dir-2")["status"] == "pending", str(outs))
+
+
+async def case_l():
+    """A librarian made before the rename, in a user workspace: migrated at startup, reported as the
+    existing one, not moved and not doubled."""
+    saved = so.DB_DIR
+    so.DB_DIR = TMP / "old-db"
+    try:
+        so.init_db()
+        ws = so.create_workspace("old")["id"]
+        so.register_session("old-lib", "keeper", cwd=str(PROJ), workspace_id=ws)
+        conn = so._conn()
+        conn.execute("UPDATE sessions SET template = 'surveyor' WHERE id = 'old-lib'")
+        conn.commit()
+        conn.close()
+        so.init_db()    # what a startup runs
+        async with client() as c:
+            g = (await c.get("/api/librarian")).json()
+            p = await c.post("/api/librarian")
+        s = so.get_session("old-lib")
+        check("l) startup migrates the old template; GET reports it, POST returns it and makes none",
+              s["template"] == "librarian" and s["workspace_id"] == ws
+              and g == {"exists": True, "session": {"id": "old-lib", "name": "keeper", "status": "idle"},
+                        "prompt": True}
+              and p.json().get("id") == "old-lib" and len(librarians()) == 1, f"{g} {p.text[:200]}")
+    finally:
+        so.DB_DIR = saved
+
+
 async def main():
-    for case in (case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h, case_i, case_j):
+    for case in (case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h, case_i, case_j, case_k, case_l):
         try:
             res = case()
             if asyncio.iscoroutine(res):

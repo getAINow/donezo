@@ -152,6 +152,12 @@ DB_NAME = os.environ.get("ORCH_DB", "orchestrator")
 WORKSPACES_ROOT = Path(os.environ.get("ORCH_WORKSPACES_ROOT", str(Path.home() / ".session_orch_workspaces")))
 # workspace_id gán cho dữ liệu single-tenant cũ khi migrate + fallback khi request không kèm ws.
 DEFAULT_WORKSPACE = "default"
+# The librarian keeps the skill library: one per computer, in this workspace row that no user list
+# shows, so it belongs to no user workspace (it reads them all, see signal_mcp).
+LIBRARY_WORKSPACE = "_library"
+LIBRARIAN = "librarian"
+# Role templates renamed since: init_db migrates sessions.template, api_spawn refuses the old name too.
+RENAMED_TEMPLATES = {"surveyor": LIBRARIAN}
 # Group = lớp XẾP CHỖ trên workspace (work, hobby…). Không cô lập gì cả — cô lập vẫn là việc của
 # workspace. Group này là nơi trú của mọi workspace có sẵn lúc migrate và của workspace tạo qua
 # API mà không nói group nào, nên KHÔNG bao giờ xoá được: xoá là có workspace mồ côi.
@@ -408,9 +414,11 @@ def init_db():
     if "resume_id" not in scols:
         conn.execute("ALTER TABLE sessions ADD COLUMN resume_id TEXT NOT NULL DEFAULT ''")
     # template: role template the playbook was seeded from ('' = none, or a session older than this
-    # column); signal_mcp lets only template 'surveyor' write the skill library.
+    # column); signal_mcp lets only template 'librarian' write the skill library.
     if "template" not in scols:
         conn.execute("ALTER TABLE sessions ADD COLUMN template TEXT NOT NULL DEFAULT ''")
+    for old, new in RENAMED_TEMPLATES.items():
+        conn.execute("UPDATE sessions SET template = ? WHERE template = ?", (new, old))
     # migrate: thêm workspace_id cho runs nếu DB cũ chưa có
     rcols = [r[1] for r in conn.execute("PRAGMA table_info(runs)").fetchall()]
     if "workspace_id" not in rcols:
@@ -428,6 +436,10 @@ def init_db():
     conn.execute(
         "INSERT OR IGNORE INTO workspaces (id, name, root_dir, status, created_at) VALUES (?, ?, ?, 'active', ?)",
         (DEFAULT_WORKSPACE, "Default", "", _now()),
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO workspaces (id, name, root_dir, status, created_at) VALUES (?, ?, ?, 'active', ?)",
+        (LIBRARY_WORKSPACE, "Library", str(DB_DIR / LIBRARIAN), _now()),
     )
     # Index (không UNIQUE) trên name để tra workspace theo tên nhanh. Không ép unique vì
     # DB cũ có thể đã có tên trùng; lookup luôn lấy bản cũ nhất (ORDER BY created_at) cho ổn định.
@@ -581,7 +593,8 @@ def list_groups():
     _ensure_db()
     conn = _conn()
     counts = {r["group_id"]: r["c"] for r in conn.execute(
-        "SELECT group_id, COUNT(*) c FROM workspaces GROUP BY group_id").fetchall()}
+        "SELECT group_id, COUNT(*) c FROM workspaces WHERE id != ? GROUP BY group_id",
+        (LIBRARY_WORKSPACE,)).fetchall()}
     rows = conn.execute("SELECT * FROM workspace_groups ORDER BY created_at").fetchall()
     conn.close()
     return [{**dict(r), "workspaces": counts.get(r["id"], 0)} for r in rows]
@@ -684,9 +697,11 @@ def rename_workspace(workspace_id, name):
 
 
 def list_workspaces():
+    """User workspaces: never the librarian's."""
     _ensure_db()
     conn = _conn()
-    rows = conn.execute("SELECT * FROM workspaces ORDER BY created_at").fetchall()
+    rows = conn.execute("SELECT * FROM workspaces WHERE id != ? ORDER BY created_at",
+                        (LIBRARY_WORKSPACE,)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
@@ -3142,7 +3157,8 @@ def _list_skill_templates():
                 text = f.read_text(encoding="utf-8")
             except OSError:
                 continue
-            if name in seen or not _PLACEHOLDER_RE.search(text):
+            # The librarian is made from its own page, one per computer, not the New agent dialog.
+            if name in seen or name == LIBRARIAN or not _PLACEHOLDER_RE.search(text):
                 continue
             seen.add(name)
             m = re.search(r"description:\s*>?\s*\n?\s*(.+)", text)
@@ -3154,7 +3170,7 @@ def _list_skill_templates():
 
 # Template vai mà nút "Update playbook" được phép dùng (playbook chỉ được chép từ template MỘT lần
 # lúc tạo agent; section mới của template sau đó không bao giờ tới agent cũ).
-PLAYBOOK_TEMPLATES = ("director", "agent", "surveyor")
+PLAYBOOK_TEMPLATES = ("director", "agent", LIBRARIAN)
 
 
 def _md_sections(text):
@@ -3276,6 +3292,14 @@ def _maybe_bootstrap_skill(session, eng_name):
 # prompt runs before the session is registered (its id comes out of that turn), so the library tools
 # find the caller here during that turn; api_spawn moves its library_uses rows to the real id after.
 _SPAWNING = {}
+
+
+def find_librarian():
+    """The librarian session, None if there is none. One made before it had its own workspace (in a
+    user workspace, template migrated) counts: it is not moved and no second one is made."""
+    found = [s for s in list_sessions() if s.get("template") == LIBRARIAN]
+    found.sort(key=lambda s: s.get("workspace_id") != LIBRARY_WORKSPACE)
+    return found[0] if found else None
 
 
 def spawning_session(name, workspace_id=""):
@@ -5616,6 +5640,10 @@ def build_app():
                                         "max_retries": MAX_RETRIES}})
 
     # Workspaces (multi-tenant)
+    def _library_ws_fixed():
+        return JSONResponse({"error": "the librarian's workspace cannot be deleted, renamed, suspended "
+                                      "or moved"}, status_code=400)
+
     async def api_workspaces(request: Request):
         """GET: list workspace cho dashboard (kèm số session).
 
@@ -5662,6 +5690,8 @@ def build_app():
     async def api_rename_workspace(request: Request):
         """POST {name}: đổi tên hiển thị. id + thư mục giữ nguyên — mọi thứ tham chiếu theo id."""
         wid = request.path_params["wid"]
+        if wid == LIBRARY_WORKSPACE:
+            return _library_ws_fixed()
         if not get_workspace(wid):
             return JSONResponse({"error": "not found"}, status_code=404)
         body = await _body(request)
@@ -5677,6 +5707,8 @@ def build_app():
 
     async def _set_ws_status(request: Request, status: str):
         wid = request.path_params["wid"]
+        if wid == LIBRARY_WORKSPACE:
+            return _library_ws_fixed()
         if not get_workspace(wid):
             return JSONResponse({"error": "not found"}, status_code=404)
         set_workspace_status(wid, status)
@@ -5697,6 +5729,8 @@ def build_app():
             return JSONResponse({"error": "not found"}, status_code=404)
         if wid == DEFAULT_WORKSPACE:
             return JSONResponse({"error": "the default workspace cannot be deleted"}, status_code=400)
+        if wid == LIBRARY_WORKSPACE:
+            return _library_ws_fixed()
         gone = [s["id"] for s in list_sessions() if s.get("workspace_id") == wid]
         res = delete_workspace(wid)
         for sid in gone:
@@ -5740,6 +5774,8 @@ def build_app():
     async def api_move_workspace_group(request: Request):
         """POST {group_id}: chuyển workspace sang group khác."""
         wid = request.path_params["wid"]
+        if wid == LIBRARY_WORKSPACE:
+            return _library_ws_fixed()
         if not get_workspace(wid):
             return JSONResponse({"error": "not found"}, status_code=404)
         body = await _body(request)
@@ -5761,7 +5797,9 @@ def build_app():
         import team
         crew = team.team_sessions()
         delegated = team.counts_by_director()
-        sessions = [s for s in list_sessions() if not wsf or s.get("workspace_id") == wsf]
+        # No filter = every USER workspace (Home): the librarian is in none.
+        sessions = [s for s in list_sessions()
+                    if (s.get("workspace_id") == wsf if wsf else s.get("workspace_id") != LIBRARY_WORKSPACE)]
         daily = daily_stats_all(sessions)
         out = []
         for s in sessions:
@@ -5933,7 +5971,7 @@ def build_app():
         Workspace phải tồn tại + đang active thì mới cho tạo/register session."""
         wid = body.get("workspace_id") or DEFAULT_WORKSPACE
         ws = get_workspace(wid)
-        if not ws:
+        if not ws or wid == LIBRARY_WORKSPACE:
             return wid, JSONResponse({"error": f"workspace '{wid}' does not exist"}, status_code=404)
         if ws["status"] != "active":
             return wid, JSONResponse({"error": f"workspace '{wid}' is {ws['status']}"}, status_code=409)
@@ -5991,6 +6029,15 @@ def build_app():
         err = _validate_name(body["name"].strip(), wid)
         if err:
             return err
+        tpl = (body.get("template") or "").strip() or body["name"].strip()
+        if RENAMED_TEMPLATES.get(tpl, tpl) == LIBRARIAN:
+            return JSONResponse({"error": "The librarian is not made with New agent: there is one per "
+                                          "computer, outside your workspaces (POST /api/librarian)."},
+                                status_code=400)
+        return await _spawn(body, wid)
+
+    async def _spawn(body, wid):
+        """api_spawn after validation; also makes the librarian (api_create_librarian)."""
         # Playbook nguồn = field 'template' (dashboard gửi; tên vai và template là hai thứ khác
         # nhau — nhiều agent dùng chung một template được). Fallback về tên vai cho client cũ vốn
         # đặt tên vai trùng tên template.
@@ -6183,7 +6230,7 @@ def build_app():
             return JSONResponse({"error": "team sessions have generated playbooks — nothing to "
                                           "update from a template"}, status_code=400)
         body = await request.json()
-        # The recorded template wins over the dashboard's pick, so a surveyor is never rewritten as an agent.
+        # The recorded template wins over the dashboard's pick, so a librarian is never rewritten as an agent.
         tpl_name = s.get("template") if s.get("template") in PLAYBOOK_TEMPLATES else body.get("template") or ""
         template = _template_skill(tpl_name) if tpl_name in PLAYBOOK_TEMPLATES else ""
         if not template:
@@ -6315,6 +6362,32 @@ def build_app():
 
     async def api_skill_templates(request: Request):
         return JSONResponse(_list_skill_templates())
+
+    async def api_librarian(request: Request):
+        s = find_librarian()
+        return JSONResponse({"exists": bool(s),
+                             "session": {k: s[k] for k in ("id", "name", "status")} if s else None,
+                             "prompt": get_setting("librarian_prompt", "on") != "off"})
+
+    librarian_lock = asyncio.Lock()   # two clicks at once still make one librarian
+
+    async def api_create_librarian(request: Request):
+        async with librarian_lock:
+            s = find_librarian()
+            if not s:
+                res = await _spawn({"name": LIBRARIAN, "template": LIBRARIAN}, LIBRARY_WORKSPACE)
+                if res.status_code != 200:
+                    return res
+                s = find_librarian()
+        return JSONResponse(s)
+
+    async def api_librarian_prompt(request: Request):
+        """POST {show}: false = the user ticked "don't show this again"."""
+        show = (await _body(request)).get("show")
+        if not isinstance(show, bool):
+            return JSONResponse({"error": "show must be true or false"}, status_code=400)
+        set_setting("librarian_prompt", "on" if show else "off")
+        return JSONResponse({"prompt": show})
 
     async def api_library(request: Request):
         """Read-only: the library's skills, each with every agent's latest take/decline."""
@@ -6627,6 +6700,8 @@ def build_app():
         wid = (body.get("workspace_id") or "").strip()
         if not wid:
             return JSONResponse({"error": "workspace_id is required"}, status_code=400)
+        if LIBRARY_WORKSPACE in (wid, s.get("workspace_id")):
+            return _library_ws_fixed()
         ws = get_workspace(wid)
         if not ws:
             return JSONResponse({"error": f"workspace '{wid}' does not exist"}, status_code=404)
@@ -7157,6 +7232,9 @@ def build_app():
         WebSocketRoute("/ws/editor", ws_editor),
         Route("/api/skills/templates", api_skill_templates),
         Route("/api/library", api_library),
+        Route("/api/librarian", api_librarian),
+        Route("/api/librarian", api_create_librarian, methods=["POST"]),
+        Route("/api/librarian/prompt", api_librarian_prompt, methods=["POST"]),
         Route("/api/tools", api_tools),
         Route("/api/models", api_models),
         Route("/api/mcp", api_mcp),

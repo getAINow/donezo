@@ -238,7 +238,7 @@ async def main():
         cwd2 = tempfile.mkdtemp()
         lib = ("## Library skills\n\n<!-- library:x v2 -->\n### x\nWhen to use: w\n## Reporting\n"
                "<ROLE_NAME> kept\n<!-- /library:x -->\n")
-        for tpl, name in (("surveyor", "scout"), ("agent", "worker")):
+        for tpl, name in (("librarian", "scout"), ("agent", "worker")):
             sid2 = str(uuid.uuid4())
             so.register_session(sid2, name, cwd=cwd2, model="claude-opus-5")
             so.set_session_template(sid2, tpl)
@@ -252,7 +252,7 @@ async def main():
             new = p.read_text(encoding="utf-8")
             check(f"recorded template {tpl!r} is used, not the requested 'director'",
                   r.status_code == 200 and r.json()["changed"] and r.json()["template"] == tpl and r.json()["template_guess"] == tpl
-                  and "— director" not in new and (tpl != "surveyor" or "— surveyor" in new), r.text[:200])
+                  and "— director" not in new and (tpl != "librarian" or "— librarian" in new), r.text[:200])
             check(f"{tpl}: the Library skills section is kept byte-for-byte at the end",
                   new.endswith("\n\n" + lib) and new.count("## Library skills") == 1
                   and secs[-1][1] in new and "## Mine" in new, repr(new[-300:]))
