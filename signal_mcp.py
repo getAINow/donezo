@@ -59,6 +59,52 @@ def _sender_workspace(orch, from_role: str = "", workspace_id: str = ""):
     return None
 
 
+def _librarian(orch, from_role: str, workspace_id: str = ""):
+    """The caller's session if it is the librarian (template), else None. Only the librarian reads
+    and signals every user workspace; every other agent stays in its own."""
+    ws = _sender_workspace(orch, from_role, workspace_id)
+    me = orch.get_session_by_name(orch.current_name(from_role, ws), ws) if ws else None
+    return me if me and me.get("template") == orch.LIBRARIAN else None
+
+
+def _user_workspaces(orch):
+    return {w["id"]: w["name"] or w["id"] for w in orch.list_workspaces()}
+
+
+def _librarian_target(orch, me, to_role: str):
+    """(session id, error) for a signal from the librarian: "<workspace>/<agent>", or a bare name
+    that exists in exactly one user workspace. Itself (compact_context) stays itself."""
+    if to_role in (me["name"], me["id"]):
+        return me["id"], ""
+    names = _user_workspaces(orch)
+    for wid, wname in names.items():
+        if to_role.startswith(wname + "/"):
+            sid = orch.resolve_session_id(to_role[len(wname) + 1:], wid)
+            if sid:
+                return sid, ""
+    found = [(wid, sid) for wid in names if (sid := orch.resolve_session_id(to_role, wid))]
+    if len(found) == 1:
+        return found[0][1], ""
+    if not found:
+        return None, f"⛔ no agent '{to_role}' in any workspace — call list_agents for the addresses."
+    return None, (f"⛔ '{to_role}' exists in several workspaces: "
+                  f"{', '.join(names[w] + '/' + to_role for w, _ in found)}. "
+                  f"Send to_role=\"<workspace>/<agent>\".")
+
+
+def _librarian_for_reply(orch, to_role: str, from_role: str, ws):
+    """The librarian, when from_role (in workspace ws) got a signal from it: only those agents may
+    answer it. It is the user's assistant, not a team member, so nobody else can reach it."""
+    lib = orch.find_librarian()
+    if not ws or not lib or to_role not in (lib["name"], lib["id"]):
+        return None
+    me = orch.get_session_by_name(orch.current_name(from_role, ws), ws)
+    import team
+    got = me and team._rows("SELECT 1 FROM signals WHERE workspace_id = ? AND from_session = ? "
+                            "AND to_session = ? LIMIT 1", (ws, lib["name"], me["id"]))
+    return lib if got else None
+
+
 def _check_from_role(orch, from_role: str):
     """from_role phải là TÊN VAI CÓ THẬT. Trả "" nếu hợp lệ, chuỗi lỗi nếu không.
 
@@ -99,12 +145,26 @@ async def _enqueue(to_role: str, message: str, from_role: str = "", requires_app
         err = _check_from_role(orch, from_role)
         if err:
             return False, err
-        # from_role: alias 'orch' resolve theo người gửi (chọn orch cùng cwd khi workspace có nhiều project)
-        target = orch.resolve_session_id(to_role, sender_ws, from_role)
-        if not target:
-            scope = f" trong workspace '{sender_ws}'" if sender_ws else ""
-            return False, f"không tìm thấy session cho '{to_role}'{scope}"
-        target_ws = orch.get_session(target).get("workspace_id") or orch.DEFAULT_WORKSPACE
+        # Librarian traffic carries the USER workspace both ways, so that workspace's guards (suspend,
+        # pair cap, handoff graph, approvals) apply exactly as to its own agents.
+        me = _librarian(orch, from_role, workspace_id)
+        if me:
+            target, err = _librarian_target(orch, me, to_role)
+            if err:
+                return False, err
+            target_ws = orch.get_session(target).get("workspace_id") or orch.DEFAULT_WORKSPACE
+        else:
+            # from_role: alias 'orch' resolve theo người gửi (chọn orch cùng cwd khi workspace có nhiều project)
+            target = orch.resolve_session_id(to_role, sender_ws, from_role)
+            if target and orch.get_session(target).get("workspace_id") == orch.LIBRARY_WORKSPACE:
+                target = None
+            target_ws = orch.get_session(target).get("workspace_id") or orch.DEFAULT_WORKSPACE if target else None
+            lib = None if target else _librarian_for_reply(orch, to_role, from_role, sender_ws)
+            if lib:
+                target, target_ws = lib["id"], sender_ws
+            if not target:
+                scope = f" trong workspace '{sender_ws}'" if sender_ws else ""
+                return False, f"không tìm thấy session cho '{to_role}'{scope}"
         import team
         sender = None
         if done_when.strip():
@@ -218,12 +278,20 @@ async def list_agents(from_role: str):
 
     Dùng để biết có thể gửi signal cho ai (to_role nào hợp lệ). CHỈ thấy agent cùng workspace —
     agent của workspace khác không hiện ra và cũng không gửi signal tới được.
+    The librarian sees every workspace: each agent has its workspace and the address to send to.
 
     Args:
         from_role: Role của chính bạn (vai đang gọi). Dùng để xác định workspace.
     """
     if _INPROC:
         import session_orchestrator as orch
+        if _librarian(orch, from_role):
+            names = _user_workspaces(orch)
+            agents = [{"role": s["name"], "workspace": names[s["workspace_id"]],
+                       "address": f"{names[s['workspace_id']]}/{s['name']}", "status": s["status"],
+                       "project": s.get("project", "")}
+                      for s in orch.list_sessions() if s.get("workspace_id") in names and not s.get("team_role")]
+            return json.dumps(agents, ensure_ascii=False) if agents else "No agent in any workspace yet."
         # id=94: KHÔNG suy được workspace thì TỪ CHỐI, không trả toàn bộ. Trả hết = rò danh sách
         # agent của tenant khác, và mời model gửi signal xuyên workspace.
         sender_ws = _sender_workspace(orch, from_role)
@@ -271,6 +339,7 @@ async def search_knowledge(from_role: str, query: str):
     Args:
         from_role: your exact session name. Decides which workspace is searched.
         query: words to look for, e.g. "docker secrets".
+        The librarian searches every workspace; each result starts with its workspace name.
     """
     if not _INPROC:
         return "Team tools need the orchestrator's built-in signal server (/signal/mcp)."
@@ -282,22 +351,25 @@ async def search_knowledge(from_role: str, query: str):
     words = list(dict.fromkeys(query.lower().split()))
     if not words:
         return "⛔ query is required."
+    scopes = ([(wid, f"[{name}] ") for wid, name in _user_workspaces(orch).items()]
+              if _librarian(orch, from_role) else [(ws, "")])
     found = []
-    for owners, path, name, desc, body in team.memory_entries(ws):
-        text = " ".join(f"{name}\n{desc}\n{body}".split())
-        n = _hits(text, words)
-        if n:
-            at = min(i for i in (text.lower().find(w) for w in words) if i >= 0)
-            start = max(0, at - 100)
-            snippet = ("…" if start else "") + text[start:start + 300]
-            found.append((n, f"[memory] owner: {', '.join(owners)} | {path}\n  {name}: {desc[:200]}\n"
-                             f"  {snippet}", f"memory:{path}"))
-    for d in team._rows("SELECT d.*, s.name AS owner FROM team_decisions d LEFT JOIN sessions s "
-                        "ON s.id = d.session_id WHERE d.workspace_id = ?", (ws,)):
-        n = _hits(f"{d['decision']}\n{d['reason']}\n{d['evidence']}", words)
-        if n:
-            found.append((n, f"[decision] owner: {d['owner'] or d['session_id']} | {d['ts'][:10]}\n"
-                             f"  {d['decision'][:200]}\n  reason: {d['reason'][:200]}", f"decision:{d['id']}"))
+    for wid, label in scopes:
+        for owners, path, name, desc, body in team.memory_entries(wid):
+            text = " ".join(f"{name}\n{desc}\n{body}".split())
+            n = _hits(text, words)
+            if n:
+                at = min(i for i in (text.lower().find(w) for w in words) if i >= 0)
+                start = max(0, at - 100)
+                snippet = ("…" if start else "") + text[start:start + 300]
+                found.append((n, f"{label}[memory] owner: {', '.join(owners)} | {path}\n  {name}: {desc[:200]}\n"
+                                 f"  {snippet}", f"memory:{path}"))
+        for d in team._rows("SELECT d.*, s.name AS owner FROM team_decisions d LEFT JOIN sessions s "
+                            "ON s.id = d.session_id WHERE d.workspace_id = ?", (wid,)):
+            n = _hits(f"{d['decision']}\n{d['reason']}\n{d['evidence']}", words)
+            if n:
+                found.append((n, f"{label}[decision] owner: {d['owner'] or d['session_id']} | {d['ts'][:10]}\n"
+                                 f"  {d['decision'][:200]}\n  reason: {d['reason'][:200]}", f"decision:{d['id']}"))
     found.sort(key=lambda x: -x[0])
     try:
         team.log_lookup(ws, from_role, query, [ref for _, _, ref in found[:10]])
@@ -582,7 +654,7 @@ async def board_sync(from_role: str, workspace_id: str = ""):
             + (f", {res['skipped']} file(s) from the remote skipped (invalid, or a card on another board here)." if res["skipped"] else "."))
 
 
-# ─── Skill library (library.py): one per computer, written only by the surveyor ─────────────
+# ─── Skill library (library.py): one per computer, written only by the librarian ─────────────
 
 def _library_caller(from_role: str, workspace_id: str = ""):
     """(library root, your session, error). Team sessions have no library. A new agent's first turn
@@ -605,7 +677,7 @@ _ONLY_USER = "only the user can approve this, in your terminal"
 
 def _library_writer(from_role: str, workspace_id: str = ""):
     """(library module, root, your session, error) for a write. Allowed only to a session made from
-    the surveyor template, and only in a turn the user typed into its open terminal: a terminal turn
+    the librarian template, and only in a turn the user typed into its open terminal: a terminal turn
     a signal started has _WRITERS[id]["sig"] set until its Stop hook, and a background run (no
     terminal, or {"kind": "run"}) is always started by a signal. Another agent never approves."""
     root, me, err = _library_caller(from_role, workspace_id)
@@ -613,8 +685,8 @@ def _library_writer(from_role: str, workspace_id: str = ""):
         return None, None, None, err
     import library
     import session_orchestrator as orch
-    if me.get("template") != "surveyor":
-        return None, None, None, "⛔ only the surveyor writes the skill library; you can library_list and library_read."
+    if me.get("template") != orch.LIBRARIAN:
+        return None, None, None, "⛔ only the librarian writes the skill library; you can library_list and library_read."
     w = orch._WRITERS.get(me["id"])
     if not w:
         return None, None, None, (f"⛔ {_ONLY_USER}, and your terminal is not open. Ask the user to open "
@@ -666,7 +738,7 @@ async def library_read(from_role: str, name: str, version: int = 0, workspace_id
 @mcp.tool()
 async def library_save(from_role: str, name: str, when_to_use: str, body: str, sources: list[str],
                        rationale: str = "", workspace_id: str = ""):
-    """Surveyor only, and only after the user said yes to this exact draft in your terminal.
+    """Librarian only, and only after the user said yes to this exact draft in your terminal.
     Creates the skill or saves a new version (the previous version is kept).
 
     Args:
@@ -688,7 +760,7 @@ async def library_save(from_role: str, name: str, when_to_use: str, body: str, s
 
 @mcp.tool()
 async def library_remove(from_role: str, name: str, workspace_id: str = ""):
-    """Surveyor only, after the user said yes in your terminal. Takes a skill out of the library;
+    """Librarian only, after the user said yes in your terminal. Takes a skill out of the library;
     it is kept aside and library_restore brings it back."""
     library, root, me, err = _library_writer(from_role, workspace_id)
     if err:
@@ -700,7 +772,7 @@ async def library_remove(from_role: str, name: str, workspace_id: str = ""):
 
 @mcp.tool()
 async def library_restore(from_role: str, name: str, version: int = 0, workspace_id: str = ""):
-    """Surveyor only, after the user said yes in your terminal. version 0: bring back a removed
+    """Librarian only, after the user said yes in your terminal. version 0: bring back a removed
     skill. version N: make that earlier version the current one (saved as a new version)."""
     library, root, me, err = _library_writer(from_role, workspace_id)
     if err:
@@ -718,10 +790,10 @@ def _playbook_owner(from_role: str, workspace_id: str = ""):
     root, me, err = _library_caller(from_role, workspace_id)
     if err:
         return None, None, None, None, err
-    if me.get("template") == "surveyor":
-        return None, None, None, None, "⛔ the surveyor keeps the library; it does not take or decline skills."
-    import library
     import session_orchestrator as orch
+    if me.get("template") == orch.LIBRARIAN:
+        return None, None, None, None, "⛔ the librarian keeps the library; it does not take or decline skills."
+    import library
     copies = [p for p in (orch._skill_path(me.get("cwd") or "", me["name"], r) for r in orch.CLI_SKILL_ROOTS)
               if p.is_file()]
     if not copies:

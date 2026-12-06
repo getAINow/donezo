@@ -3558,7 +3558,7 @@ $("kg-svg").addEventListener("pointermove", (e) => {
 for (const t of ["pointerup", "pointercancel"]) $("kg-svg").addEventListener(t, (e) => {
   if (kg && kg.drag && kg.drag.id === e.pointerId) kg.drag = null;
 });
-// ── Skill library: read-only. Every change happens by chatting with the surveyor agent. ──
+// ── Skill library: read-only. Every change happens by chatting with the librarian. ──
 let SKILLS = [], skillOpen = null, skillShow = 0, skillDetail = {};   // open skill, version on show, text by "name@version"
 async function skillLoad() {
   SKILLS = (await api("/api/library")).skills;

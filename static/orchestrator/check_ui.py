@@ -787,8 +787,8 @@ check("desktop notifications: final outcomes only, shell only, permission from t
 # 23 · Skill library (Knowledge tab): read-only, and agent-written text is escaped. Mất một mảnh là
 # skill rỗng không có trạng thái trống, hoặc một thẻ <img> trong thân skill chạy trong dashboard.
 gaps = set()
-for need in ('id="skill-list"', 'id="skill-empty"', "Skill library", "ask your surveyor agent in its terminal",
-             "No skills yet. Create an agent with the surveyor role and ask it to survey your agents.",
+for need in ('id="skill-list"', 'id="skill-empty"', "Skill library", "ask the librarian in its terminal",
+             "No skills yet. Ask the librarian to survey your agents.",
              ".skill-row:focus-visible"):
     if need not in HTML:
         gaps.add(f"index.html needs {need}")

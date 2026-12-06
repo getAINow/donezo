@@ -1,4 +1,4 @@
-"""Skill library: one per computer, shared by every workspace, filled by the surveyor role.
+"""Skill library: one per computer, shared by every workspace, filled by the librarian.
 
     <root>/<name>/SKILL.md          frontmatter name + description (when to use), then the body
     <root>/<name>/source.json       version, saved_at, saved_by, sources, rationale
