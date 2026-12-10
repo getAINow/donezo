@@ -3079,9 +3079,25 @@ const fmtAge = (s) => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 36
 window.perfPage = () => ({ refreshes: refreshLog.filter((t) => Date.now() - t < 60000).length,
                            terms: Object.keys(cvTerms).length });
 
+// This window and its panes (same-origin iframes): what each answers, the shell adds up.
+const allWins = () => [window, ...[...document.querySelectorAll("#panes iframe")].map((f) => f.contentWindow)];
+
+// Leave-site prompt: a connected terminal, or text the user typed into an open dialog, would be lost.
+// Fills done by the app (.value = …) fire no input event, so only typing marks a field.
+document.addEventListener("input", (e) => { if (e.target.dataset) e.target.dataset.typed = "1"; }, true);
+window.unsaved = () => Object.values(cvTerms).some((t) => t.ws?.readyState === 1)
+  || [...document.querySelectorAll(".modal-overlay:not([hidden]) :is(textarea, input:not([type]), input[type=text])[data-typed]")]
+       .some((f) => f.value.trim() && f.value !== f.defaultValue);
+// Only the top window asks, once for all its panes: a pane asking for itself would also prompt when the
+// shell re-points or replaces its iframe, and a closing tab would ask once per pane.
+if (window === top) window.addEventListener("beforeunload", (e) => {
+  if (!allWins().some((w) => { try { return w.unsaved(); } catch { return false; } })) return;
+  e.preventDefault();
+  e.returnValue = true;   // Chrome/Edge < 119 ignore preventDefault()
+});
+
 function perfPageStats() {
-  const wins = [window, ...[...document.querySelectorAll("#panes iframe")].map((f) => f.contentWindow)];
-  const st = wins.map((w) => { try { return w.perfPage(); } catch { return null; } }).filter(Boolean);
+  const st = allWins().map((w) => { try { return w.perfPage(); } catch { return null; } }).filter(Boolean);
   return { refreshes: st.reduce((a, x) => a + x.refreshes, 0), terms: st.reduce((a, x) => a + x.terms, 0),
            heap: performance.memory?.usedJSHeapSize || 0 };   // chỉ Chrome/Edge có performance.memory
 }

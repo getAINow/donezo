@@ -841,6 +841,20 @@ if "startTerm(t)" not in JS[JS.index("async function lbrLoad("):JS.index("functi
 check("librarian: page, palette, terminal, dialog in the top window only", gaps,
       "the librarian cannot be made or talked to, or the dialog shows in every pane")
 
+# 25 · Leave-site prompt: only when a terminal is connected or a dialog holds typed text, asked once by the
+# top window for itself and its panes (a pane asking would also prompt when the shell re-points its iframe).
+gaps = set()
+unl = JS[JS.index("window.unsaved = "):JS.index("function perfPageStats(")]
+if JS.count('addEventListener("beforeunload"') != 1 or 'if (window === top) window.addEventListener("beforeunload"' not in unl:
+    gaps.add("exactly one beforeunload listener, registered by the top window only")
+if "readyState === 1" not in unl or ".modal-overlay:not([hidden])" not in unl or "[data-typed]" not in unl:
+    gaps.add("unsaved() must check open terminal sockets and typed text in an open modal")
+if "if (!allWins().some(" not in unl or unl.index("return;") > unl.index("e.preventDefault()") \
+        or "e.returnValue = true" not in unl:
+    gaps.add("the handler must return early when nothing would be lost, then preventDefault + returnValue")
+check("closing the tab asks only when a terminal or typed text would be lost", gaps,
+      "the prompt shows always, never, or once per pane")
+
 if fails:
     print("\n" + "\n\n".join(fails))
     sys.exit(1)
