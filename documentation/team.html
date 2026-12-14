@@ -65,6 +65,11 @@
   <li>a <span class="ui">Done means</span>, what a verifier can observe: a command and its expected output, a flow in the
     running app, or a value read back.</li>
 </ul>
+<p>A director never changes the project's files itself, however small or urgent the change: it reads, delegates,
+merges what passed, and writes the changelog and guide text. If you allow one direct edit, it records that in the
+<a href="#decisions">decision log</a>. A sub-agent starts from the director's last commit, so it cannot see changes
+that are not committed yet: when the director's folder has some, delegating warns the director and lists the files.
+Directors created before this rule get it through <span class="ui">Update playbook</span>.</p>
 <p>Each director can have 4 active sub-agents at once (<code>ORCH_SUBAGENTS_MAX</code>). Past that, it is told to wait for
 one to finish or to cancel one.</p>
 <p>You can delegate by hand as well. On the <span class="ui">Team</span> tab, press <span class="ui">Delegate a task</span>

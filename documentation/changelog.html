@@ -76,6 +76,8 @@
   </ul>
   <h3>Changed</h3>
   <ul>
+    <li>Director playbook: a director never changes project files itself, whatever the size or urgency, and says so if it did. Use <span class="ui">Update playbook</span> on existing directors.</li>
+    <li>Delegating warns the director when its folder has uncommitted changes, because a sub-agent starts from the last commit and cannot see them.</li>
     <li>Workflows: a run now works on its own branch in its own folder, and the main branch is not touched. When it is done the director reviews the branch and merges it; only the director merges into the main branch. The director can keep delegating while a run is active.</li>
     <li>Editor: a click on a file in the file tree opens it and leaves the cursor in the tree. Click in the file, or press <kbd>Enter</kbd> or <kbd>Esc</kbd> in the tree, to type in it.</li>
   </ul>
