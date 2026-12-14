@@ -308,6 +308,24 @@ def is_dirty(cwd):
     return rc == 0 and bool(out.strip())
 
 
+def uncommitted_warning(cwd):
+    """Cảnh báo khi thư mục director có thay đổi chưa commit mà worktree mới (dựng từ HEAD) không
+    thấy. '' = sạch, hoặc git lỗi (cảnh báo không bao giờ làm hỏng spawn). Bỏ qua thư mục SKILL."""
+    rc, out = _git(["status", "--porcelain", "--untracked-files=all"], cwd, timeout=10)
+    if rc != 0:
+        return ""
+    skill_dirs = tuple(f"/{r}/skills/" for r in _so().CLI_SKILL_ROOTS)
+    lines = [ln for ln in out.splitlines()
+             if len(ln) > 3 and not (ln.startswith("??") and any(d in "/" + ln[3:] for d in skill_dirs))]
+    paths = [ln[3:] for ln in lines if not ln.startswith("??")] + [ln[3:] for ln in lines if ln.startswith("??")]
+    if not paths:
+        return ""
+    more = f", +{len(paths) - 8} more" if len(paths) > 8 else ""
+    return (f"⚠ Your folder has uncommitted changes the sub-agent cannot see (it starts from commit "
+            f"{head_sha(cwd)[:7]}): {', '.join(paths[:8])}{more}. If this unit depends on them, ask the "
+            f"user to commit them, or cancel and name them in the brief.")
+
+
 def snapshot(cwd):
     """Trạng thái git của một thư mục, để biết một lượt CHỈ ĐỌC có sửa gì không. '' = không đo
     được (không phải git repo): khi đó không phát hiện được, và màn Team ghi rõ điều đó."""
@@ -760,7 +778,10 @@ def spawn_subagent(director_id, playbook, brief, done_when, title="", effort="",
         board.update(ws, card_id, agent=director, status="in_progress", subtask_id=st_id)   # takes it
         board.on_subtask(get_subtask(st_id))     # its note
     _spawn_bg(_start_subagent(st_id), st_id)
-    return {"id": st_id, "status": "queued"}
+    res = {"id": st_id, "status": "queued"}
+    if PLAYBOOKS[playbook][1] and (warn := uncommitted_warning(director.get("cwd") or "")):
+        res["warning"] = warn
+    return res
 
 
 async def _spawn_session(name, cwd, playbook, effort, director, workspace_id, repo, model=TEAM_MODEL,

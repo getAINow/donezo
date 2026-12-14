@@ -399,6 +399,56 @@ async def case_builder_model():
           and team._row("SELECT COUNT(*) n FROM subtasks")["n"] == n, str(bad))
 
 
+async def case_dirty_warning():
+    """A worktree starts from the director's HEAD: spawning one while the director's folder has
+    uncommitted changes warns, naming them; investigate (works in that folder) does not."""
+    ws = so.create_workspace("dirty")["id"]
+    lead2("dirty", "", ws)
+    repo, head = TMP / "eff-dirty", git("rev-parse", "HEAD", cwd=TMP / "eff-dirty")
+
+    async def spawn(playbook):
+        res = await signal_mcp.spawn_subagent(from_role="lead-edirty", playbook=playbook, brief="x",
+                                              done_when="y", workspace_id=ws)
+        st_id = res.split()[1] if res.startswith("Sub-agent ") else ""
+        BUILD_PLAN[st_id] = ["read"]
+        await drain()
+        return res, team.get_subtask(st_id) or {}
+
+    res, _ = await spawn("feature")
+    check("warn a) clean folder: no warning", "⚠" not in res, res)
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "notes.txt").write_text("n\n", encoding="utf-8")
+    res, st = await spawn("bugfix")
+    check("warn b) a modified and an untracked file: warning names both (tracked first) and the base",
+          f"⚠ Your folder has uncommitted changes the sub-agent cannot see (it starts from commit {head[:7]}): "
+          "app.py, notes.txt. If this unit depends on them" in res, res)
+    wt = Path(st.get("worktree") or TMP / "none")
+    check("warn b) the sub-agent still got a worktree at HEAD, without the uncommitted change",
+          st.get("status") == "passed" and st["base_sha"] == head and wt.is_dir()
+          and (wt / "app.py").read_text(encoding="utf-8") == "x = 1\n" and not (wt / "notes.txt").exists(),
+          f"{st.get('status')} {st.get('base_sha')} {head}")
+    for i in range(8):
+        (repo / f"n{i}.txt").write_text("n\n", encoding="utf-8")
+    res, _ = await spawn("refactor")
+    listed = res.split("): ", 1)[-1].split(". If", 1)[0]
+    check("warn c) 10 changed files: 8 listed and +2 more",
+          listed.endswith(", +2 more") and len(listed.split(", ")) == 9, res)
+    res, st = await spawn("investigate")
+    check("warn d) investigate in a dirty folder: no warning", "⚠" not in res and st.get("status") == "passed",
+          f"{res} {st.get('status')}")
+    real_git = team._git
+    team._git = lambda args, cwd, timeout=60: (128, "boom") if args[0] == "status" else real_git(args, cwd, timeout)
+    try:
+        res = await signal_mcp.spawn_subagent(from_role="lead-edirty", playbook="feature", brief="x",
+                                              done_when="y", workspace_id=ws)
+    finally:
+        team._git = real_git
+    st = team.get_subtask(res.split()[1]) if res.startswith("Sub-agent ") else {}
+    await drain()
+    check("warn e) git status failing: the spawn succeeds without a warning",
+          "queued" in res and "⚠" not in res and st, res)
+
+
 async def case_sweep():
     """Merged sub-agent worktrees are swept; everything that could still hold work is not."""
     def repo_of(label):
@@ -951,7 +1001,7 @@ async def main():
     # code without effort support) is reported as that case failing, not as the whole file dying.
     for name, case in (("a", case_pinned_model), ("b", case_effort_passthrough), ("c", case_step_up),
                        ("d", case_verifier_effort), ("e", case_learned_start), ("f", case_director_line),
-                       ("g", case_builder_model)):
+                       ("g", case_builder_model), ("h", case_dirty_warning)):
         try:
             await case()
         except Exception as e:  # noqa: BLE001
