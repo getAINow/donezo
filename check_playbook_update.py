@@ -14,6 +14,7 @@ Runs the real app in-process over ASGI, dry-run, HOME pointed at a temp folder.
 import asyncio
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -304,7 +305,60 @@ async def main():
                                 for f in ("SKILL.md", "SKILL.md.bak")), written)
 
 
+async def flags():
+    """playbook_outdated on GET /api/sessions, against a temp copy of the templates."""
+    tpls = Path(tempfile.mkdtemp())
+    shutil.copytree(HERE / "templates" / "roles", tpls, dirs_exist_ok=True)
+    so.TEMPLATES_DIRS = (tpls,)
+    merges, real_merge = [], so._merge_playbook
+    so._merge_playbook = lambda cur, tpl, name: (merges.append(name), real_merge(cur, tpl, name))[1]
+    cwd, ids = tempfile.mkdtemp(), {}
+    text = lambda name: so._template_skill("director").replace("<ROLE_NAME>", name)
+    lib = "\n## Library skills\n\n<!-- library:x v1 -->\n### x\n<!-- /library:x -->\n"
+    head, secs = so._md_sections(text("flag-old"))
+    stale = head + "".join(t for h, t in secs if h != "## Workflows")
+    for name, body in (("flag-old", stale), ("flag-new", text("flag-new")),
+                       ("flag-lib", text("flag-lib") + lib), ("flag-gone", None),
+                       ("flag-team", stale)):
+        ids[name] = str(uuid.uuid4())
+        so.register_session(ids[name], name, cwd=cwd, model="claude-opus-5")
+        if body is not None:
+            p = so._skill_path(cwd, name)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body, encoding="utf-8")
+    team._set_team(ids["flag-team"], ids["flag-new"], "sub-agent")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=so.build_app()),
+                                 base_url="http://test") as c:
+        async def listed():
+            r = await c.get("/api/sessions")
+            return {s["name"]: s["playbook_outdated"] for s in r.json() if s["name"].startswith("flag-")}
+
+        want = {n: n == "flag-old" for n in ids}
+        got = await listed()
+        check("list flags only the stale playbook (not current, library section, missing, team)",
+              got == want, got)
+        for _ in range(19):
+            await listed()
+        check("20 list loads merge each agent at most once",
+              sorted(m for m in merges if m.startswith("flag-")) == ["flag-lib", "flag-new", "flag-old"], merges)
+
+        with (tpls / "director" / "SKILL.md").open("a", encoding="utf-8") as out:
+            out.write("\n## Brand new\n\nx\n")
+        got = await listed()
+        check("a template that gains a section flags the current agents (cache invalidated)",
+              got["flag-new"] and got["flag-lib"] and not got["flag-team"], got)
+
+        r = await c.post(f"/api/sessions/{ids['flag-old']}/playbook/update",
+                         json={"template": "director", "apply": True})
+        got = await listed()
+        check("applying the update clears the flag on the next load",
+              r.status_code == 200 and got["flag-old"] is False, got)
+    so._merge_playbook = real_merge
+
+
 asyncio.run(main())
+asyncio.run(flags())
 print()
 print(f"{len(fails)} failed" if fails else "all good")
 sys.exit(1 if fails else 0)

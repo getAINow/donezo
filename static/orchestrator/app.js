@@ -853,6 +853,7 @@ async function pbApply() {
     pbClose();
     toast(r.changed ? "Playbook updated" : "Already up to date",
           r.changed ? `${pbName}: takes effect on its next message` : `${pbName}: nothing changed`);
+    await refreshAll();   // the window list drops its "older playbook" mark
   } catch (e) { console.error(e); showMsg("pb-msg", "Could not update: " + e, false); }
 }
 function pbClose() { $("pb-modal").hidden = true; }
@@ -1237,11 +1238,16 @@ function renderWinList() {
     const extra = !s ? "" : (needs.has(s.id) ? `<span class="needs-badge" title="A message waits for your approval">needs you</span>` : "")
       + (running ? `<span class="win-run" title="${running} sub-agent${running > 1 ? "s" : ""} running">${running} running</span>` : "")
       + (s.term_queue ? `<span class="win-q" title="Signals waiting for the open terminal">${s.term_queue} message${s.term_queue > 1 ? "s" : ""} waiting</span>` : "");
-    return `<button class="win-row${w.ed ? " ed" : ""}" data-nid="${esc(w.nid)}"
+    const row = `<button class="win-row${w.ed ? " ed" : ""}" data-nid="${esc(w.nid)}"
       onclick="focusNode('${esc(w.nid)}')" title="${esc(w.name)} · ${esc(w.kind)}${w.sub ? " · " + esc(w.sub) : ""}"
       ${s ? `aria-label="${esc(w.name)}${needs.has(s.id) ? ", needs you" : ""}${running ? `, ${running} running` : ""}"` : ""}>
       ${s ? `<span class="status-dot dot-${esc(s.status)}"></span>` : w.icon}
       <span class="win-name">${esc(w.name)}</span>${extra}</button>`;
+    if (!s?.playbook_outdated) return row;
+    // A sibling, not a child: a button cannot hold a button, and its click must not select the row.
+    const tip = "This agent's playbook is older than its template. Click to review the update.";
+    return `<div class="win-item">${row}<button class="icon-btn on win-up" data-nid="up:${esc(s.id)}" data-name="${esc(s.name)}"
+      onclick="pbOpen('${esc(s.id)}', this.dataset.name)" title="${tip}" aria-label="${tip}">${ic("refresh", "sm")}</button></div>`;
   }).join("");
   if (keep) box.querySelector(`[data-nid="${CSS.escape(keep)}"]`)?.focus();
 }

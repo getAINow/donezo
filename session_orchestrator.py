@@ -3245,6 +3245,65 @@ def _playbook_template_guess(current):
     return "director" if director else "agent"
 
 
+def _file_stamp(*paths):
+    """(path, mtime_ns, size) of the first path that exists, else None."""
+    for p in paths:
+        try:
+            st = p.stat()
+            return str(p), st.st_mtime_ns, st.st_size
+        except OSError:
+            pass
+    return None
+
+
+def _playbook_update(s, pick=None):
+    """What Update playbook would do to session s: (current, merged, summary, template, guess).
+    The recorded template wins over `pick`, so a librarian is never rewritten as an agent; pick None
+    = the dialog's default (the guess). ValueError says why there is nothing to update from."""
+    cwd, name = s.get("cwd") or "", s.get("name") or ""
+    current = _role_skill(cwd, name)
+    recorded = s.get("template") if s.get("template") in PLAYBOOK_TEMPLATES else ""
+    guess = recorded or _playbook_template_guess(current)
+    tpl_name = recorded or (guess if pick is None else pick)
+    template = _template_skill(tpl_name) if tpl_name in PLAYBOOK_TEMPLATES else ""
+    if not template:
+        raise ValueError(f"unknown template {tpl_name!r} — use one of {', '.join(PLAYBOOK_TEMPLATES)}")
+    if not current.strip():
+        raise ValueError("this agent has no playbook to update")
+    import library
+    own, taken = library.split_section(current)   # taken skills are the agent's, kept byte-for-byte
+    merged, summary = _merge_playbook(own, template, name)
+    if taken:
+        merged += "\n" + taken
+    return current, merged, summary, tpl_name, guess
+
+
+_OUTDATED = {}   # sid → (playbook key, template, template stamp, flag)
+
+
+def _playbook_outdated(s):
+    """True when Update playbook, with its default template, would change this agent's playbook.
+    /api/sessions asks on every refresh: an unchanged agent costs two stat() calls, not a merge."""
+    import team
+    if team.is_team_session(s):
+        return False
+    cwd, name = s.get("cwd") or "", s.get("name") or ""
+    key = (cwd, name, s.get("template"), _file_stamp(_skill_path(cwd, name)))
+    if key[-1] is None:
+        return False
+    stamp = lambda tpl: _file_stamp(*(d / tpl / "SKILL.md" for d in TEMPLATES_DIRS))
+    hit = _OUTDATED.get(s["id"])
+    if hit and hit[0] == key and hit[2] == stamp(hit[1]):
+        return hit[3]
+    try:
+        current, merged, _, tpl_name, _ = _playbook_update(s)
+        flag = merged != current
+    except ValueError:   # nothing to update from
+        tpl_name, flag = s.get("template") or "", False
+    _OUTDATED[s["id"]] = (key, tpl_name, stamp(tpl_name), flag)
+    return flag
+
+
 def _bootstrap_skill_msg(name, cwd):
     """Prompt one-time nhờ chính agent điền placeholder trong SKILL của nó từ nội dung cwd thật."""
     paths = " và ".join(str(_skill_path(cwd, name, r)) for r in CLI_SKILL_ROOTS)
@@ -5814,6 +5873,7 @@ def build_app():
             # N request nữa mỗi vòng là tự bóp mình. Giá ở đây = 3 stat() / session / vòng.
             out.append({**s, **daily[s["id"]], "pairs": peers,
                         "skill_missing": _skill_missing_roots(s.get("cwd") or "", name),
+                        "playbook_outdated": _playbook_outdated(s),
                         # Phiên của đội (sub-agent / verifier / reflect): không lên canvas, không
                         # làm đích signal — gom vào tab Team.
                         "team": crew.get(s["id"]),
@@ -6230,30 +6290,20 @@ def build_app():
             return JSONResponse({"error": "team sessions have generated playbooks — nothing to "
                                           "update from a template"}, status_code=400)
         body = await request.json()
-        # The recorded template wins over the dashboard's pick, so a librarian is never rewritten as an agent.
-        tpl_name = s.get("template") if s.get("template") in PLAYBOOK_TEMPLATES else body.get("template") or ""
-        template = _template_skill(tpl_name) if tpl_name in PLAYBOOK_TEMPLATES else ""
-        if not template:
-            return JSONResponse({"error": f"unknown template {tpl_name!r} — use one of "
-                                          f"{', '.join(PLAYBOOK_TEMPLATES)}"}, status_code=400)
+        try:
+            current, merged, summary, tpl_name, guess = _playbook_update(s, body.get("template") or "")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         cwd, name = s.get("cwd") or "", s.get("name") or ""
-        current = _role_skill(cwd, name)
-        if not current.strip():
-            return JSONResponse({"error": "this agent has no playbook to update"}, status_code=400)
-        import library
-        own, taken = library.split_section(current)   # taken skills are the agent's, kept byte-for-byte
-        merged, summary = _merge_playbook(own, template, name)
-        if taken:
-            merged += "\n" + taken
         out = {"changed": merged != current, "summary": summary, "template": tpl_name,
-               "template_guess": s.get("template") if s.get("template") in PLAYBOOK_TEMPLATES
-               else _playbook_template_guess(current)}
+               "template_guess": guess}
         if not body.get("apply") or merged == current:
             return JSONResponse(out)
         for root in CLI_SKILL_ROOTS:
             p = _skill_path(cwd, name, root)
             if p.exists():
                 p.with_name("SKILL.md.bak").write_bytes(p.read_bytes())
+        import library
         # Not _write_role_skill: its <ROLE_NAME> fill would also rewrite a taken library skill's text.
         for root in CLI_SKILL_ROOTS:
             library._write(_skill_path(cwd, name, root), merged)

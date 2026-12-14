@@ -855,6 +855,22 @@ if "if (!allWins().some(" not in unl or unl.index("return;") > unl.index("e.prev
 check("closing the tab asks only when a terminal or typed text would be lost", gaps,
       "the prompt shows always, never, or once per pane")
 
+# The "older playbook" mark: a sibling of the row button that opens the Update playbook preview.
+gaps = set()
+wl = fn("renderWinList")
+if "!s?.playbook_outdated" not in wl:
+    gaps.add("renderWinList must show the mark only when s.playbook_outdated")
+if not re.search(r'''\$\{row\}<button class="icon-btn on win-up"[\s\S]*?onclick="pbOpen\('\$\{esc\(s\.id\)\}', this\.dataset\.name\)"''', wl):
+    gaps.add("the mark is its own button after the row (never nested) and calls pbOpen")
+if 'title="${tip}" aria-label="${tip}"' not in wl or "older than its template. Click to review the update." not in wl:
+    gaps.add("the mark needs the tooltip and aria-label text")
+if "refreshAll()" not in JS[JS.index("async function pbApply("):JS.index("function pbClose(")]:
+    gaps.add("applying the update must refresh the list so the mark goes away")
+if ".side-collapsed .icon-btn.win-up" not in HTML:
+    gaps.add("the mark needs its collapsed-rail position")
+check("the window list marks agents whose playbook is outdated", gaps,
+      "playbook_outdated -> mark -> Update playbook preview")
+
 if fails:
     print("\n" + "\n\n".join(fails))
     sys.exit(1)

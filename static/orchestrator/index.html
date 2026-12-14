@@ -965,6 +965,9 @@
   .win-row.ed.on { color: var(--text); }
   .win-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .win-q { flex: none; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .win-item { position: relative; display: grid; min-width: 0; }
+  .win-item > .win-row { padding-right: 36px; }
+  .icon-btn.win-up { position: absolute; right: 5px; top: 50%; translate: 0 -50%; width: 24px; height: 24px; }
   .win-run { flex: none; font-size: 10.5px; font-weight: 650; color: var(--accent); background: var(--panel);
     border: 1px solid var(--accent); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
   /* Signal map: chấm = agent (màu như .status-dot), mũi tên = signal đang đi / chờ duyệt. */
@@ -1005,6 +1008,9 @@
     .side-collapsed .ag-side :is(#sig-map, #inspector, .win-row.ed, .win-name, .win-q, .win-empty) { display: none; }
     .side-collapsed .win-list { flex: 1; max-height: none; border-bottom: 0; align-content: start; }
     .side-collapsed .win-row { position: relative; justify-content: center; padding: 9px 0; }
+    /* Rail: a small corner button, clear of the status dot and the needs-you/running marks. */
+    .side-collapsed .icon-btn.win-up { top: 0; right: auto; left: 0; translate: none; width: 16px; height: 16px; }
+    .side-collapsed .win-up .ic { width: 11px; height: 11px; }
     .side-collapsed .win-row .needs-badge { position: absolute; top: 3px; right: 3px; width: 9px; height: 9px;
       padding: 0; border-radius: 50%; font-size: 0; box-shadow: 0 0 0 2px var(--panel); }
     .side-collapsed .win-row .win-run { position: absolute; bottom: 3px; right: 3px; width: 9px; height: 9px;
