@@ -165,6 +165,47 @@ if old and "## Workflows" not in old:
 else:
     print("skip real-template merge (tag v2026.11.11 not in this clone)")
 
+# The director template before the "never edit project files" rules (3acea18), trimmed to the
+# sections they touch, filled by an agent, with one section of its own.
+OLD_DIRECTOR = """---
+name: <ROLE_NAME>
+---
+
+# <ROLE_NAME> — director
+
+You are the only agent the user talks to about this repository. You own the outcome. Sub-agents
+do the hands-on work; you decide what work exists, what "done" means, and what gets merged.
+
+## The project
+
+- **Stack:** <STACK>
+
+## Delegating (MCP `signal`)
+
+- `spawn_subagent(from_role="<ROLE_NAME>", playbook=..., brief=..., done_when=..., title=..., effort=...)`
+  - `brief` must stand on its own: the goal, the relevant files, constraints, what must not
+    change. The sub-agent cannot see this conversation.
+
+## Talking to the user
+
+Report outcomes with evidence: what changed, how it was proven, what is still open. Say plainly
+when something failed. Ask before anything that cannot be undone (deleting data, pushing,
+rewriting history).
+"""
+real = so._template_skill("director")
+anchors = ("No exception for size or urgency",
+           "A sub-agent starts from your last commit and cannot see uncommitted changes in your folder.",
+           "Before ending a turn, if `git status` shows project files you changed")
+check("director template: never-edit rule, uncommitted-changes bullet, end-of-turn sentence",
+      all(a in real for a in anchors), [a for a in anchors if a not in real])
+filled = OLD_DIRECTOR.replace("<ROLE_NAME>", "demo-dir").replace("<STACK>", "Go + React")
+filled = filled.replace("## Talking to the user", "## Releases and docs\n\nOwn.\n\n## Talking to the user")
+rm, rs = so._merge_playbook(filled, real, "demo-dir")
+check("old director playbook gains the new rules, keeps its details and own section",
+      all(a in rm for a in anchors) and "**Stack:** Go + React" in rm and "## Releases and docs\n\nOwn." in rm
+      and {"Delegating (MCP `signal`)", "Talking to the user"} <= set(rs["updated"])
+      and {"The project", "Releases and docs"} <= set(rs["kept"]), rs)
+
 
 # ── 2. the route ─────────────────────────────────────────────────────────────
 CWD = tempfile.mkdtemp()

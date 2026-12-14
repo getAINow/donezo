@@ -433,7 +433,8 @@ async def spawn_subagent(from_role: str, playbook: str, brief: str, done_when: s
     if res.get("error"):
         return f"⛔ {res['error']}"
     return (f"Sub-agent {res['id']} queued ({playbook}). End your turn when you have delegated "
-            f"everything; you will be messaged when it passes or fails verification.")
+            f"everything; you will be messaged when it passes or fails verification."
+            + (f"\n\n{res['warning']}" if res.get("warning") else ""))
 
 
 @mcp.tool()
