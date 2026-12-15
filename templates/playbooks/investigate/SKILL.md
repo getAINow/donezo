@@ -24,6 +24,9 @@ director's folder. **Do not create, edit, move or delete any file**, and do not 
 
 ## Finishing
 
+Ending your turn submits your work and stops anything still running. Run long commands in the
+foreground and wait for them; never end a turn to wait.
+
 Do not call `send_signal`. End your turn with the answer:
 
 - **Answer:** direct, first.

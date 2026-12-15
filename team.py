@@ -643,13 +643,17 @@ def _brief_msg(st, director_name):
             f"final message and runs verification.")
 
 
+TURN_RULE = ("Ending your turn submits your work and stops anything still running. Run long commands in the "
+             "foreground and wait for them; never end a turn to wait.")
+
+
 def _fix_msg(st, findings):
     return (f"[VERIFIER FINDINGS {st['id']} — attempt {st['attempts']}/{_cap(st)} failed]\n"
             f"An independent verifier checked your work against the contract and it did not pass.\n\n"
             f"## Findings\n{findings}\n\n"
             f"## Done means (unchanged)\n{st['done_when']}\n\n"
             f"Fix the cause, re-check it yourself on the real interface, commit, then end your turn "
-            f"with a fresh report. Do not call send_signal.")
+            f"with a fresh report. {TURN_RULE} Do not call send_signal.")
 
 
 def _verify_msg(st):

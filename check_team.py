@@ -13,7 +13,9 @@ Every way it can go wrong is quiet, which is why each one is checked here:
   - the sub-agent's work leaking into the user's main checkout, or its SKILL folder into a commit;
   - a sub-agent sending signals around the orchestrator, or an agent routing around the graph;
   - a loop that never ends: FAIL → fix → FAIL must stop at the attempt cap and tell the director;
-  - reflection writing a playbook without a human approving it, or over a newer version.
+  - reflection writing a playbook without a human approving it, or over a newer version;
+  - a team session ending its turn to wait for a background command: the turn's end hands the work in
+    and kills the command, so a verifier gets half-finished work.
 
     python3 check_team.py
 """
@@ -39,7 +41,11 @@ for name in ("claude", "agy"):            # both installed: the team must still 
     f = BIN / (name + (".exe" if os.name == "nt" else ""))
     f.write_bytes(b"")
     f.chmod(0o755)
+(TMP / "home").mkdir()
+(TMP / "tmux").mkdir()
+os.environ.pop("CLAUDE_CONFIG_DIR", None)
 os.environ.update({
+    "HOME": str(TMP / "home"), "USERPROFILE": str(TMP / "home"), "TMUX_TMPDIR": str(TMP / "tmux"),
     "ORCH_DB": "check_team", "ORCH_WORKSPACES_ROOT": str(TMP / "ws"), "ORCH_DRY_RUN": "1",
     "CLAUDE_BIN": str(BIN / "claude"), "ORCH_AGY_BIN": str(BIN / ("agy" + (".exe" if os.name == "nt" else ""))),
     "ORCH_SUBTASK_MAX_ATTEMPTS": "3",
@@ -50,6 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import session_orchestrator as so   # noqa: E402
 import signal_mcp                   # noqa: E402
 import team                         # noqa: E402
+import workflow                     # noqa: E402
 
 fails = []
 
@@ -397,6 +404,107 @@ async def case_builder_model():
     check("gg) model='haiku' is refused naming the allowed values, and no row is made",
           all(w in bad.get("error", "") for w in ("sonnet", "opus", sonnet, opus))
           and team._row("SELECT COUNT(*) n FROM subtasks")["n"] == n, str(bad))
+
+
+TURN_VARS = ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS")
+TURN_RULE = ("ending your turn submits your work and stops anything still running. run long commands in "
+             "the foreground and wait for them; never end a turn to wait.")
+
+
+def recording_claude(log):
+    """A fake claude on disk that logs its argv and the variables above, then answers like the CLI."""
+    body = f"""import json, os, sys, uuid
+a = sys.argv[1:]
+sys.stdin.read()
+sid = next((a[a.index(f) + 1] for f in ("--resume", "--session-id") if f in a), None) or str(uuid.uuid4())
+with open({str(log)!r}, "a", encoding="utf-8") as f:
+    f.write(json.dumps({{"sid": sid, "argv": a, "env": {{k: os.environ[k] for k in {TURN_VARS!r} if k in os.environ}}}}) + "\\n")
+print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": sid,
+                  "num_turns": 1, "usage": {{"output_tokens": 1}}}}), flush=True)
+"""
+    py = TMP / "rec_claude.py"
+    py.write_text(body, encoding="utf-8")
+    exe = TMP / ("rec_claude.cmd" if os.name == "nt" else "rec_claude")
+    exe.write_text(f'@"{sys.executable}" "{py}" %*\r\n' if os.name == "nt" else f"#!{sys.executable}\n" + body,
+                   encoding="utf-8")
+    exe.chmod(0o755)
+    return str(exe)
+
+
+async def case_no_waiting():
+    """The real launch code against a fake claude that records how it was started: a team session cannot
+    end its turn to wait, an ordinary agent is started exactly as before."""
+    log = TMP / "launches.jsonl"
+    eng, ws = so.ENGINES["claude"], so.create_workspace("no-waiting")["id"]
+    d = lead2("wait", "", ws)
+    saved = (so.DRY_RUN, so.CLAUDE_BIN, eng.run, {k: os.environ.pop(k, None) for k in TURN_VARS})
+
+    async def run(session, prompt, on_event=None, dry_run=False):
+        res = await so._run_claude(session, prompt, on_event=on_event)     # the real launch
+        await fake_run(session, prompt)                                    # then the scripted work
+        if "[WORKFLOW STEP " in prompt:
+            team.spawn_subagent(session["id"], "feature", "add feature.py", "it works")
+        elif session.get("team_role") == workflow.ROLE:
+            workflow.finish_step(session["id"], "done", "merged")
+        return res
+
+    so.DRY_RUN, so.CLAUDE_BIN, eng.run = False, recording_claude(log), run
+    try:
+        st = await run_one(d, "feature", verify=("FAIL", "PASS"))
+        workflow.define(ws, d, "wf", "test", [{"role": "maker", "job": "do it", "playbook": "be good",
+                                               "tools": ["WebFetch"]}])
+        wf = workflow.start(ws, d, "wf", "the job")
+        await drain()
+        rid = team.start_reflect("playbook:feature", d)["id"]
+        await drain()
+    finally:
+        so.DRY_RUN, so.CLAUDE_BIN, eng.run = saved[:3]
+        os.environ.update({k: v for k, v in saved[3].items() if v is not None})
+    calls = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines()]
+
+    def of(sid):
+        return [c for c in calls if sid and c["sid"] == sid]
+
+    def flag(c, name):
+        return c["argv"][c["argv"].index(name) + 1] if name in c["argv"] else ""
+
+    role = team._row("SELECT id FROM sessions WHERE workspace_id = ? AND team_role = ?", (ws, workflow.ROLE)) or {}
+    wst = team._row("SELECT * FROM subtasks WHERE director_id = ?", (role.get("id", ""),)) or {}
+    check("i) the sub-agent, the workflow run and its sub-agent finished",
+          st["status"] == wst.get("status") == "passed" and workflow.get_run(wf["id"])["status"] == "done",
+          f"{st['status']} {wst.get('status')} {workflow.get_run(wf['id'])['status']}")
+    for who, sid, runs in (("builder", st["session_id"], 3), ("verifier", st["verifier_id"], 2),
+                           ("workflow role", role.get("id"), 3), ("role's sub-agent", wst.get("session_id"), 2),
+                           ("role's verifier", wst.get("verifier_id"), 2),
+                           ("reflect", team.get_subtask(rid)["session_id"], 2)):
+        mine = of(sid)          # the spawn turn and every run after it
+        check(f"i) {who}: ScheduleWakeup and Monitor are denied on all {runs} launches",
+              len(mine) == runs and all(flag(c, "--disallowedTools").split() == ["ScheduleWakeup", "Monitor"]
+                                        for c in mine), str([c["argv"] for c in mine]))
+        check(f"i) {who}: Bash cannot run in the background",
+              mine and all(c["env"].get(TURN_VARS[0]) == "1" for c in mine), str([c["env"] for c in mine]))
+        check(f"i) {who}: a foreground command may run for 30 minutes",
+              mine and all(int(c["env"].get(TURN_VARS[2], 0)) >= 30 * 60 * 1000 for c in mine),
+              str([c["env"] for c in mine]))
+    for who, sid, tools in (("sub-agent", wst.get("session_id"), "Read Grep Glob Bash(git *) Edit Write WebFetch"),
+                            ("verifier", wst.get("verifier_id"),
+                             "Read Grep Glob Bash(git *) mcp__signal__submit_verdict WebFetch")):
+        builtins = " ".join(t for t in tools.replace("(git *)", "").split() if not t.startswith("mcp__"))
+        check(f"i) a limited role's {who} keeps its --tools, --allowedTools and dontAsk",
+              of(sid) and all((flag(c, "--tools"), flag(c, "--allowedTools"), flag(c, "--permission-mode"))
+                              == (builtins, tools, "dontAsk") for c in of(sid)), str([c["argv"] for c in of(sid)]))
+    own = of(d)
+    want = ["--output-format", "stream-json", "--verbose", "--permission-mode", so.DEFAULT_PERMISSION_MODE,
+            "--effort", "max"]
+    check("i) an ordinary agent (the director) is started exactly as before",
+          own and all(c["argv"][0] == "-p" and c["argv"][3:] == want and not c["env"] for c in own), str(own))
+
+    fix = [p for n, p in SEEN if n == session_of(st["session_id"]).get("name") and "[VERIFIER FINDINGS " in p]
+    check("i) the message after a verifier FAIL says that ending the turn hands the work in",
+          len(fix) == 1 and TURN_RULE in fix[0].split("[VERIFIER FINDINGS ")[1].lower(), str(fix)[-600:])
+    for name in ("feature", "bugfix", "refactor", "investigate", "reflect", "verify"):
+        check(f"i) the {name} playbook says it too",
+              TURN_RULE in " ".join(team.playbook_text(name).lower().split()))
 
 
 async def case_dirty_warning():
@@ -1001,7 +1109,8 @@ async def main():
     # code without effort support) is reported as that case failing, not as the whole file dying.
     for name, case in (("a", case_pinned_model), ("b", case_effort_passthrough), ("c", case_step_up),
                        ("d", case_verifier_effort), ("e", case_learned_start), ("f", case_director_line),
-                       ("g", case_builder_model), ("h", case_dirty_warning)):
+                       ("g", case_builder_model), ("h", case_dirty_warning),
+                       ("i", case_no_waiting)):
         try:
             await case()
         except Exception as e:  # noqa: BLE001
