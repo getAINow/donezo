@@ -2728,12 +2728,26 @@ def write_team_mcp(name, folder):
         json.dump({"mcpServers": servers}, out)
 
 
-def _tool_flags(name, allowed, perm_mode):
+# The end of a team session's turn hands its work in (team.after_run) and ends its process, so it must
+# not be able to end a turn to wait: no wake-up tools, no background commands, and time for a long
+# foreground one (10 min unless the agent asks for more, at most 1 h).
+TEAM_DENIED_TOOLS = "ScheduleWakeup Monitor"
+TEAM_ENV = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+            "BASH_DEFAULT_TIMEOUT_MS": "600000", "BASH_MAX_TIMEOUT_MS": "3600000"}
+
+
+def _run_env(is_team):
+    """Environment of a claude run; None = inherit, as every ordinary agent does."""
+    return {**os.environ, **TEAM_ENV} if is_team else None
+
+
+def _tool_flags(name, allowed, perm_mode, is_team=False):
     """--allowedTools / --permission-mode of a run. dontAsk + an allow list = a limited team session
     (workflow.tool_list): --tools removes the built-ins it does not list, and --mcp-config adds the
     director folder's servers when write_team_mcp made a file for it (not strict: user servers stay)."""
     flags = (["--allowedTools", " ".join(allowed)] if allowed else []) + (
-        ["--permission-mode", perm_mode] if perm_mode else [])
+        ["--permission-mode", perm_mode] if perm_mode else []) + (
+        ["--disallowedTools", TEAM_DENIED_TOOLS] if is_team else [])
     if perm_mode != "dontAsk" or not allowed:
         return flags
     builtins = dict.fromkeys(t.split("(")[0] for t in allowed if not t.startswith("mcp__"))
@@ -2773,7 +2787,9 @@ async def _run_claude(session, prompt, on_event=None, dry_run=False):
         cmd.append("--verbose")  # bắt buộc cho stream-json trong -p
         if STREAM_PARTIAL:
             cmd.append("--include-partial-messages")
-    cmd += _tool_flags(session["name"], allowed, session.get("permission_mode") or DEFAULT_PERMISSION_MODE)
+    import team
+    is_team = team.is_team_session(session)
+    cmd += _tool_flags(session["name"], allowed, session.get("permission_mode") or DEFAULT_PERMISSION_MODE, is_team)
     cmd += _claude_model_effort_flags(session)
 
     cwd = session.get("cwd") or None
@@ -2781,6 +2797,7 @@ async def _run_claude(session, prompt, on_event=None, dry_run=False):
         *cmd, cwd=cwd, stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         limit=STREAM_LIMIT,  # tránh LimitOverrunError khi 1 dòng NDJSON > 64KB
+        env=_run_env(is_team),
     )
 
     ACTIVE_PROCS[session_id] = proc  # cho nút 🛑 kill từ dashboard
@@ -3585,14 +3602,15 @@ async def spawn_session(name, project="", cwd="", allowed_tools=None, permission
             cmd += ["--model", model]
         perm_mode = permission_mode or DEFAULT_PERMISSION_MODE
         # CLI 2.1.200: Manual mặc định chặn tool headless. Allow list ở lượt đầu: chỉ phiên bị giới hạn.
-        cmd += _tool_flags(name, (allowed_tools or []) if perm_mode == "dontAsk" else [], perm_mode)
+        is_team = name.startswith(TEAM_NAME_PREFIX)   # team_role is set after this; the prefix is reserved
+        cmd += _tool_flags(name, (allowed_tools or []) if perm_mode == "dontAsk" else [], perm_mode, is_team)
         eff = clamp_effort(effort or DEFAULT_EFFORT, CLAUDE_MAX_EFFORT)
         if eff:
             cmd += ["--effort", eff]
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd, cwd=cwd or None, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=_run_env(is_team)
             )
             stdout, stderr = await proc.communicate(input=init_prompt.encode("utf-8"))
         except Exception as e:  # noqa: BLE001

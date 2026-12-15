@@ -26,6 +26,9 @@ proposal; nothing changes until they do.
 
 ## Finishing
 
+Ending your turn submits your work and stops anything still running. Run long commands in the
+foreground and wait for them; never end a turn to wait.
+
 Call `propose_skill_change(from_role="<ROLE_NAME>", subtask_id=..., key=<from your task
 message>, new_text=<the full new SKILL.md>, rationale=<pattern → change, one line each, citing
 the evidence>)` once, then end your turn. Do not call `send_signal`.

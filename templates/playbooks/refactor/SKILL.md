@@ -26,6 +26,8 @@ contract after you finish.
 
 ## Rules
 
+- Ending your turn submits your work and stops anything still running. Run long commands in the
+  foreground and wait for them; never end a turn to wait.
 - Never guess a path, symbol or API — read it.
 - No new features, no bug fixes mixed in. Found a bug? Report it.
 - Call `record_decision(from_role="<ROLE_NAME>", ...)` for each structural choice.

@@ -26,6 +26,8 @@ branch. An independent verifier checks the `Done means` contract after you finis
 
 ## Rules
 
+- Ending your turn submits your work and stops anything still running. Run long commands in the
+  foreground and wait for them; never end a turn to wait.
 - Never guess a path, symbol or API — read it.
 - Stay inside the brief. Other bugs go in the report.
 - Call `record_decision(from_role="<ROLE_NAME>", ...)` when you rule a cause out, with the evidence.

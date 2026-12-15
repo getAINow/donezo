@@ -23,6 +23,9 @@ compares the folder before and after your turn; any change voids your verdict.
    unrelated edits, debug code left in.
 4. The builder's report is a claim, not evidence. Re-run what it says it ran.
 
+Ending your turn submits your work and stops anything still running. Run long commands in the
+foreground and wait for them; never end a turn to wait.
+
 ## Verdict — exactly once, at the end
 
 `submit_verdict(from_role="<ROLE_NAME>", subtask_id=..., key=..., verdict="PASS"|"FAIL", evidence=..., findings=...)`
