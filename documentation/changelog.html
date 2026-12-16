@@ -68,6 +68,7 @@
   <div class="release-body">
   <h3>New</h3>
   <ul>
+    <li>Desktop window (Linux, from source): <code>python donezo_app.py</code> opens Donezo in its own window instead of a browser tab. It uses the running server or starts one in the background; closing the window asks before leaving agents running. Needs <code>pip install -r requirements-desktop.txt</code>; without it, Donezo opens in your browser as before.</li>
     <li>Librarian: one agent for the whole computer, outside your workspaces, that collects general knowledge from the agents you name in any workspace and keeps it as skills in a library shared by every workspace. You approve, change and remove skills by chatting in its terminal; a message from another agent can never approve one.</li>
     <li>Skill library: a new agent is shown the library when it is created and takes or declines each skill. A taken skill is written into the end of its playbook, so it is read on every message; a decline is recorded with its reason.</li>
     <li>Librarian page: <span class="ui">Librarian</span> in the sidebar opens its terminal and a read-only <span class="ui">Skill library</span> list with each skill, its earlier versions and which agents took or declined it.</li>
