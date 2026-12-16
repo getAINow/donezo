@@ -52,7 +52,11 @@ tmp = tempfile.mkdtemp()
 env = {**os.environ, "HOME": tmp, "USERPROFILE": tmp, "ORCH_PORT": str(PORT), "ORCH_HOST": "127.0.0.1",
        "ORCH_DB": "check_shutdown", "ORCH_DRY_RUN": "1",
        "ORCH_WORKSPACES_ROOT": os.path.join(tmp, "ws"),
-       "ORCH_CLAUDE_CONFIG": os.path.join(tmp, "claude.json")}
+       "ORCH_CLAUDE_CONFIG": os.path.join(tmp, "claude.json"),
+       # Never the owner's CLIs or tmux socket: a missing TMUX_TMPDIR falls back to /tmp/tmux-UID.
+       "CLAUDE_BIN": os.path.join(tmp, "no-claude"), "ORCH_AGY_BIN": os.path.join(tmp, "no-agy"),
+       "CLAUDE_CONFIG_DIR": os.path.join(tmp, "claude-home"), "TMUX_TMPDIR": os.path.join(tmp, "tmux")}
+os.makedirs(env["TMUX_TMPDIR"])
 
 # Race seen under load (~1/50): uvicorn's handler runs between any two bytecodes, so Ctrl-C can land
 # INSIDE Queue.get, after `while self.empty()` but before the getter is registered. A sentinel put
@@ -82,6 +86,34 @@ except asyncio.TimeoutError:
                          "for the graceful timeout") from None
 print("ok   Ctrl-C landing inside Queue.get still ends the stream")
 
+
+
+def second_serve():
+    """Start another `serve` on the same port and DB; it must give up by itself."""
+    b = subprocess.run([sys.executable, "session_orchestrator.py", "serve"], env=env, cwd=str(HERE),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
+    return b.returncode, b.stderr.decode("utf-8", "replace")
+
+
+def statuses():
+    conn = so._conn()
+    got = [conn.execute(f"SELECT status FROM {t} WHERE id IN ('x', 1)").fetchone()[0]
+           for t in ("sessions", "runs")]
+    conn.close()
+    return got
+
+
+def seed_running():
+    so.init_db()
+    conn = so._conn()
+    conn.execute("INSERT OR REPLACE INTO sessions (id, name, cwd, status, created_at) "
+                 "VALUES ('x', 'x', ?, 'running', ?)", (tmp, so._now()))
+    conn.execute("INSERT OR REPLACE INTO runs (id, session_id, prompt, status, started_at) "
+                 "VALUES (1, 'x', 'p', 'running', ?)", (so._now(),))
+    conn.commit()
+    conn.close()
+
+
 proc = subprocess.Popen([sys.executable, "session_orchestrator.py", "serve"], env=env, cwd=str(HERE),
                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                         creationflags=CREATION)
@@ -94,6 +126,14 @@ try:
             time.sleep(0.25)
     else:
         raise AssertionError("server never came up")
+
+    # Second copy while A runs (double-clicked app): A's running session and run stay running.
+    seed_running()
+    code, err = second_serve()
+    assert statuses() == ["running", "running"], f"the second copy damaged the first: {statuses()}"
+    assert code != 0 and f"already running at http://127.0.0.1:{PORT}" in err, (code, err[-600:])
+    assert urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=5).status == 200
+    print("ok   a second serve refuses to start and leaves the first one alone")
 
     # Kết nối SSE THẬT, giữ mở — đúng cái tab dashboard đang làm lúc người dùng bấm Ctrl-C.
     sse = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/events", timeout=10)
@@ -130,6 +170,18 @@ try:
 finally:
     if proc.poll() is None:
         proc.kill()
-    shutil.rmtree(tmp, ignore_errors=True)
+
+# A port held by something that is not Donezo.
+seed_running()
+with socket.socket() as other:
+    if not NT:     # A's closed connections may still sit in TIME_WAIT
+        other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    other.bind(("127.0.0.1", PORT))
+    other.listen()
+    code, err = second_serve()
+assert code != 0 and "used by another program" in err and "ORCH_PORT" in err, (code, err[-600:])
+assert statuses() == ["running", "running"], f"a refused start changed the DB: {statuses()}"
+print("ok   a port held by another program: serve refuses, DB untouched")
+shutil.rmtree(tmp, ignore_errors=True)
 
 print("\nall checks passed")

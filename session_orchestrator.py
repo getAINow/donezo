@@ -42,6 +42,7 @@ Usage:
 import argparse
 import asyncio
 import contextlib
+import errno
 import hashlib
 import ipaddress
 import json
@@ -59,6 +60,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -7391,7 +7393,44 @@ def build_app():
     return Starlette(routes=routes, lifespan=lifespan, middleware=middleware)
 
 
+def _port_taken():
+    """True when uvicorn's bind would fail with "address already in use". Binds like asyncio does."""
+    try:
+        for family, kind, proto, _, addr in socket.getaddrinfo(
+                ORCH_HOST or None, ORCH_PORT, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE):
+            with socket.socket(family, kind, proto) as s:
+                if os.name != "nt":     # on Windows this flag would let the bind steal a live port
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if family == socket.AF_INET6:
+                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                s.bind(addr)
+    except OSError as e:    # any other failure is left for uvicorn to report
+        return e.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", errno.EADDRINUSE))
+    return False
+
+
+def _port_taken_message():
+    host = {"": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "::1"}.get(ORCH_HOST, ORCH_HOST)
+    url = f"http://{f'[{host}]' if ':' in host else host}:{ORCH_PORT}"
+    try:    # no proxy: HTTP_PROXY must not answer for this machine
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url + "/health", timeout=3) as r:
+            ours = json.load(r).get("server") == "Session-Orchestrator"
+    except Exception:  # noqa: BLE001 — whatever answers badly is not Donezo
+        ours = False
+    if ours:
+        return f"[orchestrator] Donezo is already running at {url}"
+    return (f"[orchestrator] Port {ORCH_PORT} is used by another program. "
+            "Set ORCH_PORT to a different port.")
+
+
 def serve():
+    # Before ANY write: a second copy would mark the first one's live sessions idle and runs error.
+    if _port_taken():
+        msg = _port_taken_message()
+        print(msg, file=sys.stderr)
+        _keep_console_open("")
+        sys.exit(1)
     import uvicorn
     # Nếu server được start từ TRONG một session Claude Code (vd agent restart hộ), env mang
     # marker session con → mọi `claude` spawn (PTY terminal + headless -p) tưởng mình là child
