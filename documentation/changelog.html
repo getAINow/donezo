@@ -88,6 +88,7 @@
   </ul>
   <h3>Fixed</h3>
   <ul>
+    <li>Starting Donezo a second time while it is already running no longer marks the running agents as idle and their runs as failed. The second copy now says that Donezo is already running and exits.</li>
     <li>Sub-agents: a sub-agent that started a long test run in the background and ended its turn was sent to the verifier before the run finished, and failed. Sub-agents and verifiers now run long commands in the foreground and can no longer end a turn to wait.</li>
     <li>Team tab: the director filter no longer lists each workflow role as "removed agent". A role's sub-agents are shown under the director who started the workflow.</li>
     <li>Terminal: a waiting message no longer stays stuck after you answer a question, a permission prompt or a plan approval in the terminal. Terminals opened before the update need to be closed and opened again.</li>
