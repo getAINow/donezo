@@ -1,0 +1,7 @@
+# Only for donezo_app.py (the desktop window). The server and CI never need these.
+# The window itself. 6.2 is the version this launcher was written against.
+pywebview>=6.2,<7
+# Linux: the browser engine inside the window. Not PyQt6, which aborts when the page asks to notify.
+PySide6; sys_platform == "linux"
+# Linux: the layer pywebview uses to talk to PySide6.
+QtPy; sys_platform == "linux"

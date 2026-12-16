@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Guard: the desktop launcher starts, shares and stops the server only as it promises.
+
+Drives the real launcher (donezo_app.main) against real throwaway servers. Only the window is a
+stub: a function that gets the same arguments as show_window and "clicks" for the user, so this
+needs neither pywebview nor a display.
+
+    python3 check_desktop.py
+"""
+import atexit
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+for stream in (sys.stdout, sys.stderr):
+    try:
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+HERE = Path(__file__).resolve().parent
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    PORT = s.getsockname()[1]
+tmp = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, tmp, ignore_errors=True)     # also after a failed check
+# Own HOME, DB, tmux socket and CLIs, set before the import below reads them (as check_shutdown.py).
+os.environ.update({
+    "HOME": tmp, "USERPROFILE": tmp, "ORCH_PORT": str(PORT), "ORCH_HOST": "127.0.0.1",
+    "ORCH_DB": "check_desktop", "ORCH_DRY_RUN": "1", "ORCH_WORKSPACES_ROOT": os.path.join(tmp, "ws"),
+    "ORCH_CLAUDE_CONFIG": os.path.join(tmp, "claude.json"),
+    "CLAUDE_BIN": os.path.join(tmp, "no-claude"), "ORCH_AGY_BIN": os.path.join(tmp, "no-agy"),
+    "CLAUDE_CONFIG_DIR": os.path.join(tmp, "claude-home"), "TMUX_TMPDIR": os.path.join(tmp, "tmux")})
+os.makedirs(os.environ["TMUX_TMPDIR"])
+sys.path.insert(0, str(HERE))
+import psutil                          # noqa: E402
+import donezo_app as app               # noqa: E402
+import session_orchestrator as so      # noqa: E402
+
+URL = f"http://127.0.0.1:{PORT}"
+HOME = so.DB_DIR / f"desktop-{PORT}"
+assert str(HOME).startswith(tmp), f"refusing to run outside the throwaway folder: {HOME}"
+
+
+def servers():
+    """Pids of every live server of this check, whoever started it."""
+    out = []
+    for p in psutil.process_iter():
+        try:
+            if p.cmdline()[-1:] == ["serve"] and p.environ().get("ORCH_PORT") == str(PORT):
+                out.append(p)
+        except psutil.Error:
+            pass
+    # A Windows venv's python.exe is a launcher with the real one as its child: count that pair once.
+    pids = {p.pid for p in out}
+    return [p.pid for p in out if p.ppid() not in pids]
+
+
+def port_free():
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", PORT)) != 0
+
+
+def never(question):
+    raise AssertionError(f"asked for no reason: {question}")
+
+
+def close(ask=never):
+    """A window whose user clicks X once."""
+    def show(url, home, on_close, on_quit):
+        assert url == URL and app.healthy(url), "the window opened before the server answered"
+        assert on_close(ask), "the window did not close"
+    return show
+
+
+def set_status(status):
+    conn = so._conn()
+    conn.execute("INSERT OR REPLACE INTO sessions (id, name, cwd, status, created_at) "
+                 "VALUES ('x', 'x', ?, ?, ?)", (tmp, status, so._now()))
+    conn.commit()
+    conn.close()
+
+
+def by_hand():
+    proc = subprocess.Popen([sys.executable, "session_orchestrator.py", "serve"], cwd=HERE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(120):
+        if app.healthy(URL):
+            return proc
+        time.sleep(0.25)
+    raise AssertionError("the hand-started server never came up")
+
+
+# ── Decisions, without any server ──
+yes, no = (lambda q: True), (lambda q: False)
+for running, ours, ask, want in (
+        ([], True, never, "stop"), ([], False, never, "leave"),
+        (["a"], True, yes, "leave"), (["a"], True, no, "stay"), (["a"], False, no, "stay"),
+        (None, True, never, "leave")):      # no answer: cannot know, so stop nothing
+    assert app.close_action(running, ours, ask) == want, (running, ours, want)
+for ours, ask, want in ((True, yes, "stop"), (True, no, "stay"), (False, yes, "leave")):
+    assert app.quit_action(ours, ask) == want, (ours, want)
+assert app.server_url("0.0.0.0", 1) == "http://127.0.0.1:1" and app.server_url("::1", 1) == "http://[::1]:1"
+print("ok   close and quit decisions")
+
+agent = None
+try:
+    # (a) Nothing runs: a launcher process starts the server, then quits and leaves it (agent at work).
+    # Its output is a pipe: a server writing to the launcher's console would show up here.
+    script = """
+import donezo_app as a
+def show(url, home, on_close, on_quit):
+    conn = a.so._conn()
+    conn.execute("INSERT INTO sessions (id, name, cwd, status, created_at) VALUES ('x', 'x', '', 'running', 'now')")
+    conn.commit()
+    conn.close()
+    assert on_close(lambda question: question == a.KEEP_QUESTION)
+raise SystemExit(a.main(show=show))
+"""
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, cwd=HERE,
+                       encoding="utf-8", errors="replace")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", ""), r
+    log = (HOME / "server.log").read_text(encoding="utf-8")
+    assert f"Dashboard: {URL}" in log, log[-600:]
+    print("ok   no server: one is started, silent on the console, its output in server.log")
+
+    # (d) "Keep running": the server outlives that launcher; a later launch attaches to it.
+    first = servers()
+    assert len(first) == 1 and app.healthy(URL), first
+
+    def cancel_then_keep(url, home, on_close, on_quit):
+        assert on_close(no) is False, "cancel ended the window"
+        assert on_quit(no) is False, "cancel ended the window"
+        assert servers() == first and app.healthy(URL), "cancel stopped something"
+        assert on_close(yes) is True
+    assert app.main(show=cancel_then_keep) == 0
+    assert servers() == first and app.healthy(URL)
+    print("ok   agent at work: keep leaves the server up, a later launch attaches, cancel stops nothing")
+
+    # Single window: a launch while one is open asks it to show itself and leaves.
+    def second_launch(url, home, on_close, on_quit):
+        opened = []
+        t = threading.Thread(target=lambda: app.main(show=lambda *a: opened.append(a)))
+        t.start()
+        for _ in range(100):
+            if app.focus_wanted(home):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("the second launch never asked for the window")
+        t.join(10)
+        assert not t.is_alive() and not opened and servers() == first, (opened, servers())
+        on_close(yes)
+    assert app.main(show=second_launch) == 0
+    print("ok   a second launch hands over to the open window and starts no server")
+
+    # (c) No agent at work: the server an EARLIER launcher started is stopped.
+    set_status("idle")
+    assert app.main(show=close()) == 0
+    assert servers() == [] and port_free() and not (HOME / "server.json").exists()
+    assert "Application shutdown complete" in (HOME / "server.log").read_text(encoding="utf-8") \
+        or os.name == "nt", "the server was killed, not shut down"
+    print("ok   no agent at work: close stops the launcher's server, the port is free")
+
+    # (e) Quit and stop agents, with one at work.
+    def quit_(url, home, on_close, on_quit):
+        set_status("running")
+        assert len(servers()) == 1 and on_quit(yes)
+    assert app.main(show=quit_) == 0
+    assert servers() == [] and port_free()
+    print("ok   'Quit and stop agents' stops the launcher's server")
+
+    # A child just started can still show the launcher's command line, or none (seen under load): it is
+    # alive, not stopped.
+    real, app.started_server = app.started_server, lambda home: None
+    app.ensure_server(URL, app.SERVE, HOME)
+    app.started_server = real
+    set_status("idle")
+    assert app.main(show=close()) == 0 and port_free()
+    print("ok   a server whose command line does not show yet is waited for")
+
+    # (f) No pywebview: the real window step, with the import blocked.
+    set_status("idle")
+    sys.modules["webview"] = None
+    opened = []
+    assert app.main(browse=opened.append) == 0
+    del sys.modules["webview"]
+    assert opened == [URL] and len(servers()) == 1 and app.healthy(URL), (opened, servers())
+    assert app.main(show=close()) == 0 and port_free()
+    print("ok   no pywebview: the server starts and the browser opens")
+
+    # (b) + (c) A server started by hand is used, never stopped. The leftover record names a live
+    # process that is not a server: the pid was reused.
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+    hand = by_hand()
+    record = json.dumps({"pid": other.pid, "cmd": app.SERVE})
+    (HOME / "server.json").write_text(record, encoding="utf-8")
+    (HOME / "server.log").unlink()
+    only = servers()
+    assert app.main(show=close()) == 0
+    assert app.main(show=lambda url, home, on_close, on_quit: on_quit(yes)) == 0
+    assert servers() == only and len(only) == 1 and app.healthy(URL) and other.poll() is None
+    assert not (HOME / "server.log").exists(), "a second server was started"
+    hand.terminate()
+    hand.wait(20)
+    print("ok   a server started by hand is attached to and left running, a reused pid is not touched")
+
+    # The port belongs to another program: say so, name the log, open no window.
+    for _ in range(50):
+        if not servers():       # Windows: the venv launcher's child goes a moment later
+            break
+        time.sleep(0.1)
+    with socket.socket() as busy:
+        if os.name != "nt":
+            busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        busy.bind(("127.0.0.1", PORT))
+        busy.listen()
+        said = []
+        assert app.main(show=lambda *a: said.append("window"), error=said.append) == 1
+    assert len(said) == 1 and "used by another program" in said[0] and str(HOME / "server.log") in said[0], said
+    print("ok   a server that cannot start: the reason and the log path are shown")
+
+    # An agent CLI outlives a server that is only told to stop: stop_server ends it too.
+    child_pid = Path(tmp, "child.pid")
+    cmd = [sys.executable, "-c", "import pathlib, subprocess, sys, time\n"
+           "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n"
+           "pathlib.Path(sys.argv[1]).write_text(str(c.pid)); time.sleep(300)", str(child_pid)]
+    parent = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        if child_pid.exists() and child_pid.read_text():
+            break
+        time.sleep(0.1)
+    agent = psutil.Process(int(child_pid.read_text()))
+    (HOME / "server.json").write_text(json.dumps({"pid": parent.pid, "cmd": cmd}), encoding="utf-8")
+    app.stop_server(HOME)
+    assert parent.poll() is not None and not psutil.pid_exists(agent.pid), "the agent was left behind"
+    print("ok   stopping the server also ends the agents under it")
+finally:
+    # Anything left alive would hold verify.py's pipe open and stall its report of the failure.
+    for p in (psutil.Process().children(recursive=True) + [psutil.Process(pid) for pid in servers()]
+              + ([agent] if agent else [])):
+        try:
+            p.kill()
+            p.wait(10)
+        except psutil.Error:
+            pass
+
+print("\nall checks passed")
