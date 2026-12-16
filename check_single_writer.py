@@ -186,7 +186,7 @@ def submit(text):
     hook("Stop", last_assistant_message="reply to: " + text[-30:])
 
 
-buf, paste = "", False
+buf, paste, recording = "", False, False
 while True:
     more()
     while raw:
@@ -195,6 +195,10 @@ while True:
             log(who="term", ev="paste_start", draft=buf)
         elif raw.startswith("\x1b[201~"):
             paste, raw = False, raw[6:]
+        elif not paste and raw.startswith("\x1bk"):    # voice key: the CLI eats it; the 2nd one auto-submits
+            raw, recording = raw[2:], not recording
+            if not recording:
+                submit("spoken words")
         elif raw[0] == "\x1b" and len(raw) < 6:
             break                                  # an escape split across reads
         else:
@@ -209,6 +213,9 @@ while True:
                 buf = buf[:-1]
             elif ch == "\x15":
                 buf = ""
+            elif ch == " " and buf == " ":          # Space tapped twice: the same, on the voice key
+                buf = ""
+                submit("spoken words")
             elif ch >= " ":
                 buf += ch
 ''', encoding="utf-8")
@@ -238,7 +245,8 @@ so.main()
 
 WS = so.DEFAULT_WORKSPACE
 CARDS = ["sw-one", "sw-two", "sw-three", "sw-five", "sw-six", "sw-seven", "sw-agy", "sw-perm", "sw-ask",
-         "sw-esc", "sw-ahead", "sw-after-ask", "sw-after-perm"]
+         "sw-esc", "sw-ahead", "sw-after-ask", "sw-after-perm",
+         "sw-voice-space", "sw-voice-meta", "sw-typeahead"]
 for c in CARDS:
     so.register_session(c, c, cwd=str(TMP / "work"), model="agy" if c == "sw-agy" else "",
                         workspace_id=WS)
@@ -565,6 +573,35 @@ async def main():
     prompts = [e["prompt"] for e in events(session="sw-after-perm", who="term", ev="start")]
     case(13, "e) Enter sent it as its own turn, then the signal went in alone",
          alone("sw-after-perm", s, 2)[0] and prompts[1] == "xy", alone("sw-after-perm", s, 2)[1])
+    await t.close()
+
+    # 14 · voice dictation: its keys are not a draft once the CLI submits by itself (no Enter)
+    for card, key in (("sw-voice-space", " "), ("sw-voice-meta", "\x1bk")):
+        t = await Term().open(card)
+        await until(lambda: events(session=card, ev="ready"))
+        await t.key(key)
+        await t.key(key)
+        await until(lambda: events(session=card, who="term", ev="end"))
+        s = send(card, f"{card} message")
+        await until(lambda: finished(s), 12)
+        case(14, f"{key!r} twice, then the CLI submitted: the signal went in", *alone(card, s, 1))
+        await t.type("plain text")                  # no submit: still a draft
+        s = send(card, "held behind plain text")
+        await asyncio.sleep(3)
+        case(14, f"{card}: plain typed text with no submit still holds the signal",
+             sig_status(s) == "pending" and len(events(session=card, ev="paste_start")) == 1, sig_status(s))
+        await t.key("\x15")
+        await until(lambda: finished(s), 12)
+        await t.close()
+
+    # the submit hook of a typed Enter lands after the next keys: those are still a draft
+    t = await Term().open("sw-typeahead")
+    await until(lambda: events(session="sw-typeahead", ev="ready"))
+    await t.type("work=1 go\rxy")
+    s = send("sw-typeahead", "sw-typeahead message")
+    case(14, "text typed right after Enter survives that prompt's submit hook", *await held("sw-typeahead", s))
+    await t.key("\x15")
+    await until(lambda: finished(s), 12)
     await t.close()
 
     # 4 · across every case above, no two writers of one card ever overlapped

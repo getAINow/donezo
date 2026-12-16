@@ -4993,7 +4993,7 @@ def terminal_writer(term, hooks):
     """Mục sổ của một terminal vừa mở. busy=True tới hook đầu tiên (SessionStart): CLI chưa vẽ xong
     ô nhập thì chữ gõ vào là mất. hooks=False (agy, claude không lắp được --settings): không bao giờ
     biết lúc rảnh, nên signal tới là server đóng terminal và chạy nền (_process_signal_locked)."""
-    return {"kind": "terminal", "term": term, "hooks": hooks, "busy": True, "draft": 0, "typed": 0.0,
+    return {"kind": "terminal", "term": term, "hooks": hooks, "busy": True, "draft": 0, "typed": 0.0, "entered": 0.0,
             "asking": None, "compact": False, "sig": None, "run": None, "started": False, "evicted": False}
 
 
@@ -5023,6 +5023,8 @@ def note_terminal_input(w, data):
     for ch in s:
         if ch in "\r\x03\x15":        # Enter gửi đi, Ctrl-C / Ctrl-U xoá ô nhập
             n = 0
+            if ch == "\r":
+                w["entered"] = time.monotonic()
         elif ch in "\x7f\x08":
             n = max(0, n - 1)
         elif ch >= " ":
@@ -5089,6 +5091,11 @@ def on_turn_hook(card_id, p):
     if ev in ("UserPromptSubmit", "PreCompact"):
         w.update(busy=True, started=bool(w["sig"]),
                  compact=ev == "PreCompact" and p.get("trigger") == "manual")
+        # Đọc chính tả tự gửi (không Enter): phím của nó đã đếm thành nháp mà ô nhập thì trống.
+        # shortcut: Enter/server vừa gửi thì phím đếm được là gõ tiếp, giữ lại; 5 = timeout của hook.
+        # Câu xếp hàng quá 5 s mới gửi thì mất nháp gõ sau nó — cần CLI báo nội dung ô nhập mới chắc.
+        if ev == "UserPromptSubmit" and not w["sig"] and time.monotonic() - w["entered"] > 5:
+            w["draft"] = 0
     elif ev == "Stop" or (ev == "SessionStart" and (p.get("source") != "compact" or w["compact"])):
         sig, run_id = w["sig"], w["run"]
         w.update(busy=False, compact=False, sig=None, run=None, started=False)
