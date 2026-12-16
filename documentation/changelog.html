@@ -89,6 +89,7 @@
   </ul>
   <h3>Fixed</h3>
   <ul>
+    <li>Voice dictation in a Claude terminal: when a spoken message was sent without pressing Enter, Donezo kept treating the terminal as "still typing" and held back sub-agent reports and other signals for it. They now arrive.</li>
     <li>Starting Donezo a second time while it is already running no longer marks the running agents as idle and their runs as failed. The second copy now says that Donezo is already running and exits.</li>
     <li>Sub-agents: a sub-agent that started a long test run in the background and ended its turn was sent to the verifier before the run finished, and failed. Sub-agents and verifiers now run long commands in the foreground and can no longer end a turn to wait.</li>
     <li>Team tab: the director filter no longer lists each workflow role as "removed agent". A role's sub-agents are shown under the director who started the workflow.</li>
