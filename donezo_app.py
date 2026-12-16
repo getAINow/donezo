@@ -83,6 +83,7 @@ def ensure_server(url, cmd, home, timeout=START_TIMEOUT):
     if healthy(url):
         return
     log = home / "server.log"
+    child = None
     if not started_server(home):    # one that is still starting up is waited for, never doubled
         with open(log, "wb") as out:
             child = subprocess.Popen(
@@ -92,7 +93,8 @@ def ensure_server(url, cmd, home, timeout=START_TIMEOUT):
         (home / "server.json").write_text(json.dumps({"pid": child.pid, "cmd": cmd}), encoding="utf-8")
     deadline = time.monotonic() + timeout
     while True:
-        alive = started_server(home)
+        # Not started_server for our own child: its command line only shows once its exec is done.
+        alive = child.poll() is None if child else started_server(home)
         if healthy(url):
             return
         if not alive or time.monotonic() > deadline:

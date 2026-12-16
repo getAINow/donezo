@@ -7,6 +7,7 @@ needs neither pywebview nor a display.
 
     python3 check_desktop.py
 """
+import atexit
 import json
 import os
 import shutil
@@ -29,6 +30,7 @@ with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
     PORT = s.getsockname()[1]
 tmp = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, tmp, ignore_errors=True)     # also after a failed check
 # Own HOME, DB, tmux socket and CLIs, set before the import below reads them (as check_shutdown.py).
 os.environ.update({
     "HOME": tmp, "USERPROFILE": tmp, "ORCH_PORT": str(PORT), "ORCH_HOST": "127.0.0.1",
@@ -108,6 +110,7 @@ for ours, ask, want in ((True, yes, "stop"), (True, no, "stay"), (False, yes, "l
 assert app.server_url("0.0.0.0", 1) == "http://127.0.0.1:1" and app.server_url("::1", 1) == "http://[::1]:1"
 print("ok   close and quit decisions")
 
+agent = None
 try:
     # (a) Nothing runs: a launcher process starts the server, then quits and leaves it (agent at work).
     # Its output is a pipe: a server writing to the launcher's console would show up here.
@@ -174,6 +177,15 @@ raise SystemExit(a.main(show=show))
     assert servers() == [] and port_free()
     print("ok   'Quit and stop agents' stops the launcher's server")
 
+    # A child just started can still show the launcher's command line, or none (seen under load): it is
+    # alive, not stopped.
+    real, app.started_server = app.started_server, lambda home: None
+    app.ensure_server(URL, app.SERVE, HOME)
+    app.started_server = real
+    set_status("idle")
+    assert app.main(show=close()) == 0 and port_free()
+    print("ok   a server whose command line does not show yet is waited for")
+
     # (f) No pywebview: the real window step, with the import blocked.
     set_status("idle")
     sys.modules["webview"] = None
@@ -220,7 +232,7 @@ raise SystemExit(a.main(show=show))
     cmd = [sys.executable, "-c", "import pathlib, subprocess, sys, time\n"
            "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n"
            "pathlib.Path(sys.argv[1]).write_text(str(c.pid)); time.sleep(300)", str(child_pid)]
-    parent = subprocess.Popen(cmd)
+    parent = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(100):
         if child_pid.exists() and child_pid.read_text():
             break
@@ -229,11 +241,15 @@ raise SystemExit(a.main(show=show))
     (HOME / "server.json").write_text(json.dumps({"pid": parent.pid, "cmd": cmd}), encoding="utf-8")
     app.stop_server(HOME)
     assert parent.poll() is not None and not psutil.pid_exists(agent.pid), "the agent was left behind"
-    other.kill()
     print("ok   stopping the server also ends the agents under it")
 finally:
-    for pid in servers():
-        psutil.Process(pid).kill()
-shutil.rmtree(tmp, ignore_errors=True)
+    # Anything left alive would hold verify.py's pipe open and stall its report of the failure.
+    for p in (psutil.Process().children(recursive=True) + [psutil.Process(pid) for pid in servers()]
+              + ([agent] if agent else [])):
+        try:
+            p.kill()
+            p.wait(10)
+        except psutil.Error:
+            pass
 
 print("\nall checks passed")
