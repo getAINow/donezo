@@ -161,6 +161,9 @@ def dialog(kind):
 
 
 def submit(text):
+    if text == "/clear":                           # no UserPromptSubmit / Stop either
+        log(who="term", ev="cleared")
+        return
     if text.startswith("/compact"):                # a slash command: no UserPromptSubmit / Stop
         log(who="term", ev="start", prompt=text)
         hook("PreCompact", trigger="manual")
@@ -246,7 +249,8 @@ so.main()
 WS = so.DEFAULT_WORKSPACE
 CARDS = ["sw-one", "sw-two", "sw-three", "sw-five", "sw-six", "sw-seven", "sw-agy", "sw-perm", "sw-ask",
          "sw-esc", "sw-ahead", "sw-after-ask", "sw-after-perm",
-         "sw-voice-space", "sw-voice-meta", "sw-typeahead"]
+         "sw-voice-space", "sw-voice-meta", "sw-typeahead",
+         "sw-queued"]
 for c in CARDS:
     so.register_session(c, c, cwd=str(TMP / "work"), model="agy" if c == "sw-agy" else "",
                         workspace_id=WS)
@@ -592,7 +596,32 @@ async def main():
              sig_status(s) == "pending" and len(events(session=card, ev="paste_start")) == 1, sig_status(s))
         await t.key("\x15")
         await until(lambda: finished(s), 12)
+        await t.type("/clear\r")                    # an Enter that no submit hook ever answers
+        await until(lambda: events(session=card, ev="cleared"))
+        turns = len(events(session=card, who="term", ev="end"))
+        await t.key(key)
+        await t.key(key)
+        await until(lambda: len(events(session=card, who="term", ev="end")) > turns)
+        s = send(card, f"{card} after clear")
+        await until(lambda: finished(s), 12)
+        case(14, f"{card}: dictation right after /clear: the signal went in", finished(s), sig_status(s))
         await t.close()
+
+    # a prompt queued with Enter is submitted long after it; what was typed behind it is still a draft
+    t = await Term().open("sw-queued")
+    await until(lambda: events(session="sw-queued", ev="ready"))
+    await t.type("work=6 first\r")
+    await until(lambda: events(session="sw-queued", who="term", ev="start"))
+    await t.type("work=1 queued\rmy unsent text")
+    s = send("sw-queued", "sw-queued message")
+    await until(lambda: len(events(session="sw-queued", who="term", ev="end")) == 2, 20)
+    await asyncio.sleep(3)
+    case(14, "text typed behind a queued prompt survives that prompt's late submit hook",
+         sig_status(s) == "pending" and not events(session="sw-queued", ev="paste_start"),
+         (sig_status(s), events(session="sw-queued", ev="paste_start")))
+    await t.key("\x15")
+    await until(lambda: finished(s), 12)
+    await t.close()
 
     # the submit hook of a typed Enter lands after the next keys: those are still a draft
     t = await Term().open("sw-typeahead")
