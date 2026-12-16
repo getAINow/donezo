@@ -4993,7 +4993,7 @@ def terminal_writer(term, hooks):
     """Mục sổ của một terminal vừa mở. busy=True tới hook đầu tiên (SessionStart): CLI chưa vẽ xong
     ô nhập thì chữ gõ vào là mất. hooks=False (agy, claude không lắp được --settings): không bao giờ
     biết lúc rảnh, nên signal tới là server đóng terminal và chạy nền (_process_signal_locked)."""
-    return {"kind": "terminal", "term": term, "hooks": hooks, "busy": True, "draft": 0, "typed": 0.0,
+    return {"kind": "terminal", "term": term, "hooks": hooks, "busy": True, "draft": 0, "typed": 0.0, "text": False,
             "asking": None, "compact": False, "sig": None, "run": None, "started": False, "evicted": False}
 
 
@@ -5014,7 +5014,9 @@ def note_terminal_input(w, data):
             return
         w["asking"], data = None, s[end + 1:]
     if "\x1b[A" in data or "\x1bOA" in data:   # ↑ kéo câu cũ vào ô nhập: không thấy chữ nhưng có nháp
-        w["draft"], w["typed"] = max(w["draft"], 1), time.monotonic()
+        w["draft"], w["typed"], w["text"] = max(w["draft"], 1), time.monotonic(), True
+    # w["text"]: ô nhập có thứ KHÁC phím đọc chính tả (Space, meta+phím = ESC + 1 ký tự). Xem on_turn_hook.
+    chord = len(data) == 2 and data[0] == "\x1b"
     s = _ESC_RE.sub("", _PASTE_RE.sub("x", data))
     if not s:
         return
@@ -5022,11 +5024,13 @@ def note_terminal_input(w, data):
     n = w["draft"]
     for ch in s:
         if ch in "\r\x03\x15":        # Enter gửi đi, Ctrl-C / Ctrl-U xoá ô nhập
-            n = 0
+            n, w["text"] = 0, False
         elif ch in "\x7f\x08":
             n = max(0, n - 1)
+            w["text"] = w["text"] and n > 0
         elif ch >= " ":
             n += 1
+            w["text"] = w["text"] or (ch != " " and not chord)
     w["draft"] = n
 
 
@@ -5089,6 +5093,12 @@ def on_turn_hook(card_id, p):
     if ev in ("UserPromptSubmit", "PreCompact"):
         w.update(busy=True, started=bool(w["sig"]),
                  compact=ev == "PreCompact" and p.get("trigger") == "manual")
+        # Đọc chính tả tự gửi (không Enter): phím của nó đã đếm thành nháp mà ô nhập thì trống. Có chữ
+        # thật thì giữ: đó có thể là chữ gõ sau một câu xếp hàng, hook của câu ấy về muộn bao lâu cũng được.
+        # shortcut: gõ chữ rồi mới đọc chính tả thì nháp còn treo tới Enter/Ctrl-U; phím đọc đổi thành
+        # một chữ trần cũng vậy. Muốn hơn thì cần CLI báo nội dung ô nhập.
+        if ev == "UserPromptSubmit" and not w["text"]:
+            w["draft"] = 0
     elif ev == "Stop" or (ev == "SessionStart" and (p.get("source") != "compact" or w["compact"])):
         sig, run_id = w["sig"], w["run"]
         w.update(busy=False, compact=False, sig=None, run=None, started=False)
