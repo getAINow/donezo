@@ -4173,11 +4173,13 @@ TURN_HOOKS = ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact")
 DIALOG_TOOLS = "AskUserQuestion|ExitPlanMode"
 
 
-def _statusline_settings():
+def _statusline_settings(tag=""):
     """File cho `claude --settings` (file chứ không phải chuỗi JSON trong argv: nháy JSON trên
     command line Windows rất dễ vỡ): statusline (khi người dùng chưa có cái của họ) + hook lượt.
-    None = không lắp được gì."""
-    cmd = _statusline_command("/api/turn")
+    tag = PTY của terminal (_ws_pty): hook PUT lên /api/turn/<tag> nên server biết terminal nào gửi
+    dù Claude đổi session_id (agent view ←, fork). File riêng mỗi PTY: phiên bị đẩy ra nền vẫn mang
+    --settings cũ, nên file không xoá khi PTY đóng. None = không lắp được gì."""
+    cmd = _statusline_command("/api/turn" + (f"/{tag}" if tag else ""))
     if not cmd:
         return None
     hook = [{"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}]
@@ -4185,24 +4187,28 @@ def _statusline_settings():
     body["hooks"]["PreToolUse"] = body["hooks"]["PostToolUse"] = [{"matcher": DIALOG_TOOLS, **hook[0]}]
     if not _user_has_statusline():
         body["statusLine"] = {"type": "command", "command": _statusline_command()}
-    f = DB_DIR / f"statusline-{ORCH_PORT}.json"
+    f = DB_DIR / f"statusline-{ORCH_PORT}{'-' + tag if tag else ''}.json"
     body = json.dumps(body)
     try:
         if not f.is_file() or f.read_text(encoding="utf-8") != body:
             DB_DIR.mkdir(parents=True, exist_ok=True)
             f.write_text(body, encoding="utf-8")
+        if tag:   # file của PTY cũ: giữ 7 ngày cho phiên nền còn sống, sau đó dọn
+            for old in DB_DIR.glob(f"statusline-{ORCH_PORT}-*.json"):
+                if time.time() - old.stat().st_mtime > 7 * 86400:
+                    old.unlink(missing_ok=True)
     except OSError:
         return None
     return f
 
 
-def terminal_launch_argv(session, cli=""):
+def terminal_launch_argv(session, cli="", tag=""):
     """Lệnh terminal card THẬT SỰ chạy: terminal_argv + statusline của mình + model/effort của card
     cho claude. Card agy mở bằng claude thì bỏ model/effort: model của nó là id Gemini claude từ chối."""
     argv = terminal_argv(session, cli)
     if argv[0] != CLAUDE_BIN:
         return argv
-    f = _statusline_settings()
+    f = _statusline_settings(tag)
     own = _claude_model_effort_flags(session) if cli_of_engine(engine_name_of_session(session)) == "claude" else []
     return [argv[0], *(["--settings", str(f)] if f else []), *own, *argv[1:]]
 
@@ -4994,7 +5000,7 @@ def terminal_writer(term, hooks):
     ô nhập thì chữ gõ vào là mất. hooks=False (agy, claude không lắp được --settings): không bao giờ
     biết lúc rảnh, nên signal tới là server đóng terminal và chạy nền (_process_signal_locked)."""
     return {"kind": "terminal", "term": term, "hooks": hooks, "busy": True, "draft": 0, "typed": 0.0, "text": False,
-            "asking": None, "compact": False, "sig": None, "run": None, "started": False, "evicted": False}
+            "asking": None, "compact": False, "sig": None, "run": None, "started": False, "evicted": False, "tag": ""}
 
 
 def note_terminal_input(w, data):
@@ -5106,16 +5112,25 @@ def on_turn_hook(card_id, p):
             _spawn(_finish_terminal_turn(sig, run_id, "done", str(p.get("last_assistant_message") or "")))
 
 
+_REQUEUED: set = set()   # signal đã được trả về hàng đợi một lần vì terminal đóng giữa lượt
+
+
 def terminal_closed(w):
     """Terminal đóng. Signal còn chờ: không đụng, poller chạy nền như cũ. Signal đã gõ mà lượt chưa
-    bắt đầu → về hàng đợi; lượt đang dở thì bị giết cùng CLI → failed."""
+    bắt đầu → về hàng đợi; lượt đang dở thì bị giết cùng CLI → về hàng đợi MỘT lần, lần sau → failed.
+    Chỉ terminal có tag: Stop của nó không lạc (on_turn_hook), nên sig còn đây là lượt chưa xong thật;
+    terminal cũ không tag thì Stop dưới session id lạ bị rơi, gõ lại là chạy đôi."""
     sig, run_id = w["sig"], w["run"]
     if not sig:
         return
-    if w["started"]:
+    # shortcut: _REQUEUED chỉ trong RAM — restart giữa hai lần chết thì được thêm một lần gõ lại.
+    if w["started"] and (not w["tag"] or sig["id"] in _REQUEUED):
         _spawn(_finish_terminal_turn(sig, run_id, "failed", "terminal closed before the turn ended"))
         return
-    finish_run(run_id, {"error": "terminal closed before the message was read"}, "error", 0, _now())
+    if w["started"]:
+        _REQUEUED.add(sig["id"])
+    finish_run(run_id, {"error": "terminal closed before the " + ("turn ended" if w["started"] else
+                                                                  "message was read")}, "error", 0, _now())
     set_signal_status(sig["id"], "pending")
     publish({"type": "signal", "id": sig["id"], "status": "pending", "session": sig["to_session"],
              "workspace_id": sig.get("workspace_id")})
@@ -6339,7 +6354,7 @@ def build_app():
             library._write(_skill_path(cwd, name, root), merged)
         return JSONResponse({**out, "written": list(_skill_paths(cwd, name).values())})
 
-    async def _ws_pty(websocket, argv_for, kind, extra_env=None, on_exit=None):
+    async def _ws_pty(websocket, argv_for, kind, extra_env=None, on_exit=None, tag=""):
         """PTY thật trong browser (xterm.js): spawn argv_for(session) tại cwd của session, bơm 2
         chiều qua WebSocket.
         Client gửi JSON {t:'i', d:<keys>} (input) và {t:'r', c, r} (resize); server gửi bytes thô.
@@ -6387,6 +6402,7 @@ def build_app():
         w = terminal_writer(term, argv[0] == CLAUDE_BIN and "--settings" in argv) \
             if kind == "terminal" and any(x in argv for x in (sid, s.get("resume_id")) if x) else None
         if w:
+            w["tag"] = tag
             _WRITERS[sid] = w
 
         async def pump_out():
@@ -6579,9 +6595,10 @@ def build_app():
 
     async def ws_terminal(websocket):
         """Terminal của agent: claude/agy interactive trong PTY (xem terminal_argv)."""
+        tag = secrets.token_hex(8)   # tên của PTY này trong URL hook (xem _statusline_settings)
         return await _ws_pty(
-            websocket, lambda s: terminal_launch_argv(s, websocket.query_params.get("cli", "")),
-            "terminal")
+            websocket, lambda s: terminal_launch_argv(s, websocket.query_params.get("cli", ""), tag),
+            "terminal", tag=tag)
 
     async def ws_editor(websocket):
         """Card editor: nvim trong PTY, bọc tmux nếu máy có (xem editor_argv)."""
@@ -7091,9 +7108,13 @@ def build_app():
                 raise ValueError("not an object")
         except (TypeError, ValueError):
             return Response("bad hook json\n", status_code=400, media_type="text/plain")
-        card = _card_of_claude_session(p.get("session_id"))
-        if card:
-            on_turn_hook(card["id"], p)
+        tag = request.path_params.get("tag")
+        if tag:   # PTY nào gửi, không theo session_id: Claude đổi id khi đẩy hội thoại ra nền / fork
+            card_id = next((c for c, w in _WRITERS.items() if w.get("tag") == tag), None)
+        else:     # terminal mở trước khi hook có tag
+            card_id = (_card_of_claude_session(p.get("session_id")) or {}).get("id")
+        if card_id:
+            on_turn_hook(card_id, p)
         return Response(status_code=204)
 
     async def api_events(request: Request):
@@ -7358,6 +7379,7 @@ def build_app():
         Route("/api/events", api_events),
         Route("/api/meters", api_meters, methods=["PUT"]),
         Route("/api/turn", api_turn, methods=["PUT"]),
+        Route("/api/turn/{tag}", api_turn, methods=["PUT"]),
         # Chat tương thích OpenAI cho app ngoài (base_url = http://<host>:<port>/v1)
         Route("/v1/chat/completions", api_chat_completions, methods=["POST"]),
         Route("/v1/models", api_chat_models),
