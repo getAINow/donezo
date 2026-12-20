@@ -100,6 +100,9 @@ import tty
 hooks = {}
 if "--settings" in args:
     hooks = json.load(open(args[args.index("--settings") + 1], encoding="utf-8")).get("hooks", {})
+if sid.startswith("sw-old"):                       # a terminal started before hooks named their PTY
+    hooks = json.loads(re.sub(r"/api/turn/\w+", "/api/turn", json.dumps(hooks)))
+hsid = sid                                         # the session id the hooks carry
 
 
 def hook(ev, **kw):
@@ -110,7 +113,7 @@ def hook(ev, **kw):
             continue
         for h in group.get("hooks", []):
             subprocess.run(h["command"], shell=True, capture_output=True, timeout=10,
-                           input=json.dumps({"session_id": sid, "hook_event_name": ev, **kw}).encode())
+                           input=json.dumps({"session_id": hsid, "hook_event_name": ev, **kw}).encode())
 
 
 def bye(*_):
@@ -161,6 +164,7 @@ def dialog(kind):
 
 
 def submit(text):
+    global hsid
     if text == "/clear":                           # no UserPromptSubmit / Stop either
         log(who="term", ev="cleared")
         return
@@ -173,6 +177,9 @@ def submit(text):
         return
     log(who="term", ev="start", prompt=text)
     hook("UserPromptSubmit", prompt=text)
+    m = re.search(r"newid=([\w-]+)", text)
+    if m:                                          # agent view / a fork moved the chat to a new session id
+        hsid = m.group(1)
     m = re.search(r"dialog=(\w+)", text)
     if m:                                          # a tool needing the user: AskUserQuestion or a permission prompt
         tool = "AskUserQuestion" if m.group(1) == "ask" else "Bash"
@@ -250,7 +257,8 @@ WS = so.DEFAULT_WORKSPACE
 CARDS = ["sw-one", "sw-two", "sw-three", "sw-five", "sw-six", "sw-seven", "sw-agy", "sw-perm", "sw-ask",
          "sw-esc", "sw-ahead", "sw-after-ask", "sw-after-perm",
          "sw-voice-space", "sw-voice-meta", "sw-typeahead",
-         "sw-queued"]
+         "sw-queued", "sw-fork", "sw-fork-x", "sw-fork-y", "sw-old", "sw-closed", "sw-closed-twice",
+         "sw-closed-done"]
 for c in CARDS:
     so.register_session(c, c, cwd=str(TMP / "work"), model="agy" if c == "sw-agy" else "",
                         workspace_id=WS)
@@ -633,6 +641,111 @@ async def main():
     await until(lambda: finished(s), 12)
     await t.close()
 
+    # 15 · the CLI moved the chat to a session id the server never saw (agent view, a fork): Stop still lands
+    t = await Term().open("sw-fork")
+    await until(lambda: events(session="sw-fork", ev="ready"))
+    a = send("sw-fork", "work=1 newid=fork-a-1 first")
+    b = send("sw-fork", "second after the fork")
+    await until(lambda: finished(a), 15)
+    conn = so._conn()
+    runs = [dict(r) for r in conn.execute("SELECT status, ended_at FROM runs WHERE signal_id = ?", (a,))]
+    conn.close()
+    case(15, "a) Stop under an unknown session id: the signal is done once, its run closed once",
+         sig_status(a) == "done" and len(events(who="after_run", signal=a)) == 1
+         and len(runs) == 1 and runs[0]["status"] == "ok" and runs[0]["ended_at"],
+         (sig_status(a), events(who="after_run", signal=a), runs))
+    await until(lambda: finished(b), 10)
+    starts = events(session="sw-fork", who="term", ev="start")
+    end = events(session="sw-fork", who="term", ev="end")
+    case(15, "a) the terminal is free again: the next signal went in within a few seconds",
+         finished(b) and len(starts) == 2 and "second after the fork" in starts[1]["prompt"]
+         and starts[1]["t"] - end[0]["t"] < 5 and not events(session="sw-fork", who="run"),
+         (sig_status(b), [(e.get("ev"), round(e["t"], 2)) for e in events(session="sw-fork")]))
+    await t.close()
+
+    # 16 · two cards' terminals, both on unknown session ids: each hook moves only its own card
+    tx, ty = await Term().open("sw-fork-x"), await Term().open("sw-fork-y")
+    await until(lambda: events(session="sw-fork-x", ev="ready") and events(session="sw-fork-y", ev="ready"))
+    y = send("sw-fork-y", "work=4 newid=fork-y-1 y job")
+    x = send("sw-fork-x", "work=0.5 newid=fork-x-1 x job")
+    await until(lambda: finished(x), 15)
+    case(16, "b) x's Stop finished x's signal and left y's running",
+         finished(x) and sig_status(y) == "processing", (sig_status(x), sig_status(y)))
+    await until(lambda: finished(y), 15)
+    yend = events(session="sw-fork-y", who="term", ev="end")
+    yar = events(who="after_run", signal=y)
+    case(16, "b) y's signal finished on y's own Stop",
+         finished(y) and yend and yar[0]["t"] >= yend[0]["t"] and len(yar) == 1, (sig_status(y), yend, yar))
+    x2, y2 = send("sw-fork-x", "x again"), send("sw-fork-y", "y again")
+    await until(lambda: finished(x2) and finished(y2), 15)
+    case(16, "b) both terminals are free: the next signal of each went into its own terminal",
+         finished(x2) and finished(y2) and not events(who="run", session="sw-fork-x")
+         and not events(who="run", session="sw-fork-y"), (sig_status(x2), sig_status(y2)))
+    await tx.close()
+    await ty.close()
+
+    # 17 · a terminal started before hooks named their PTY (known session id) still works
+    t = await Term().open("sw-old")
+    await until(lambda: events(session="sw-old", ev="ready"))
+    o1, o2 = send("sw-old", "work=0.5 old one"), send("sw-old", "old two")
+    await until(lambda: finished(o1) and finished(o2), 20)
+    case(17, "c) untagged hooks with the known id: both signals typed in, in order, done",
+         finished(o1) and finished(o2) and [("old one" in e["prompt"], "old two" in e["prompt"])
+                                            for e in events(session="sw-old", who="term", ev="start")]
+         == [(True, False), (False, True)] and not events(session="sw-old", who="run"),
+         (sig_status(o1), sig_status(o2)))
+    await t.close()
+
+    # 18 · terminal closed mid-turn: the signal is queued again once; a second death fails it
+    t = await Term().open("sw-closed")
+    await until(lambda: events(session="sw-closed", ev="ready"))
+    s = send("sw-closed", "work=5 closed mid turn")
+    await until(lambda: events(session="sw-closed", who="term", ev="start"))
+    await asyncio.sleep(1)                          # the fake logs `start` before its UserPromptSubmit lands
+    await t.close()
+    await until(lambda: finished(s), 20)
+    runs = events(session="sw-closed", who="run", ev="start")
+    case(18, "d) closed mid-turn: back in the queue, delivered again once (a background run), done",
+         finished(s) and len(runs) == 1 and "closed mid turn" in runs[0]["prompt"]
+         and len(events(who="after_run", signal=s)) == 1
+         and len(events(session="sw-closed", who="term", ev="start")) == 1,
+         (sig_status(s), runs, events(who="after_run", signal=s)))
+
+    t = await Term().open("sw-closed-twice")
+    await until(lambda: events(session="sw-closed-twice", ev="ready"))
+    s = send("sw-closed-twice", "work=5 dies twice")
+    await until(lambda: events(session="sw-closed-twice", who="term", ev="start"))
+    await asyncio.sleep(1)
+    so.set_session_status("sw-closed-twice", "paused")    # hold the retry until a terminal is back
+    await t.close()
+    await until(lambda: sig_status(s) == "pending", 10)
+    requeued = sig_status(s)
+    t = await Term().open("sw-closed-twice", retry=True)
+    await until(lambda: len(events(session="sw-closed-twice", ev="ready")) == 2)
+    so.set_session_status("sw-closed-twice", "idle")
+    await until(lambda: len(events(session="sw-closed-twice", who="term", ev="start")) == 2, 15)
+    await asyncio.sleep(1)
+    await t.close()
+    await until(lambda: sig_status(s) == "failed", 10)
+    await asyncio.sleep(3)
+    case(18, "d) the retry died the same way: failed, typed in exactly twice, never run again",
+         requeued == "pending" and sig_status(s) == "failed"
+         and len(events(session="sw-closed-twice", who="term", ev="start")) == 2
+         and not events(session="sw-closed-twice", who="run")
+         and [e["status"] for e in events(who="after_run", signal=s)] == ["failed"],
+         (requeued, sig_status(s), events(who="after_run", signal=s)))
+
+    t = await Term().open("sw-closed-done")
+    await until(lambda: events(session="sw-closed-done", ev="ready"))
+    s = send("sw-closed-done", "work=0.3 newid=fork-done-1 quick")
+    await until(lambda: finished(s), 10)
+    await t.close()
+    await asyncio.sleep(3)
+    case(18, "d) a turn that finished (Stop on a new id) is never delivered again after the close",
+         finished(s) and len(events(session="sw-closed-done", who="term", ev="start")) == 1
+         and not events(session="sw-closed-done", who="run") and len(events(who="after_run", signal=s)) == 1,
+         (sig_status(s), events(session="sw-closed-done")))
+
     # 4 · across every case above, no two writers of one card ever overlapped
     for c in CARDS:
         bad = overlaps(c)
@@ -641,7 +754,10 @@ async def main():
 
 def hooks_through_shells():
     """The hook command in Donezo's settings file, through each shell this OS has, is accepted."""
-    argv = so.terminal_launch_argv(so.get_session("sw-one"), "claude")
+    try:
+        argv = so.terminal_launch_argv(so.get_session("sw-one"), "claude", "0123abcd")   # a PTY's tag
+    except TypeError:                               # SW_CODE: a server from before hooks named their PTY
+        argv = so.terminal_launch_argv(so.get_session("sw-one"), "claude")
     f = Path(argv[2]) if argv[1:2] == ["--settings"] else None
     body = json.loads(f.read_text(encoding="utf-8")) if f else {}
     cmd = ((body.get("hooks") or {}).get("Stop") or [{}])[0].get("hooks", [{}])[0].get("command", "")
