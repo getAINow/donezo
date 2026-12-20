@@ -89,6 +89,8 @@
   </ul>
   <h3>Fixed</h3>
   <ul>
+    <li>Signals to an agent's terminal no longer get stuck or delivered twice when Claude changes its session id (for example after Left Arrow opens agent view, or a reload forks the conversation). Reopen terminals that were already open to get the fix.</li>
+    <li>A signal whose terminal closes in the middle of its turn is put back in the queue once instead of being marked failed.</li>
     <li>Voice dictation in a Claude terminal: when a spoken message was sent without pressing Enter, Donezo kept treating the terminal as "still typing" and held back sub-agent reports and other signals for it. They now arrive.</li>
     <li>Starting Donezo a second time while it is already running no longer marks the running agents as idle and their runs as failed. The second copy now says that Donezo is already running and exits.</li>
     <li>Sub-agents: a sub-agent that started a long test run in the background and ended its turn was sent to the verifier before the run finished, and failed. Sub-agents and verifiers now run long commands in the foreground and can no longer end a turn to wait.</li>
