@@ -309,7 +309,7 @@ function modelSel(s, id) {
   const known = MODEL_TABS.some((t) => t.models.some((m) => m.id === cur));
   return `<select onchange="pickModel('${id}', this)">
     <option value=""${cur ? "" : " selected"}>auto — claude CLI picks the model</option>
-    ${cur && !known ? `<option value="${esc(cur)}" selected>${esc(cur)} — custom</option>` : ""}
+    ${cur && !known ? `<option value="${esc(cur)}" selected>${esc(LEGACY_MODELS[cur] || cur)} — ${LEGACY_MODELS[cur] ? "older" : "custom"}</option>` : ""}
     ${MODEL_TABS.map((t) => `<optgroup label="${esc(t.label)} · ${esc(t.engine)}">${
       t.models.map((m) => `<option value="${esc(m.id)}"${m.id === cur ? " selected" : ""}
         title="${esc(m.desc)}">${esc(m.name)}</option>`).join("")
@@ -1300,10 +1300,12 @@ const CLI_ICON = { claude: "🅒", agy: "🅖" };
 // Lệch với backend là UI hiện sai nút (vd mời xóa vĩnh viễn một session Claude rồi ăn 400).
 // 'codex' vẫn được nhận ra: card Codex cũ (engine đã bỏ) phải hiện đúng là codex để người dùng
 // biết đổi model, chứ không giả làm claude.
-// Tên đọc được của model (Sonnet 5.5) thay cho id; id lạ thì hiện nguyên id.
+// Tên đọc được của model (Sonnet 5.6) thay cho id; id lạ thì hiện nguyên id.
+// Agent cũ còn lưu id 5.5 (đã bỏ khỏi picker) vẫn chạy đúng id đó và hiện tên đọc được.
+const LEGACY_MODELS = { "claude-opus-5-5": "Opus 5.5", "claude-sonnet-5-5": "Sonnet 5.5" };
 function modelLabel(model) {
   for (const t of MODEL_TABS) { const m = t.models.find((x) => x.id === model); if (m) return t.engine === "agy" ? "Gemini " + m.name : m.name; }
-  return model || "auto";
+  return LEGACY_MODELS[model] || model || "auto";
 }
 
 function engineOfModel(model) {
@@ -2582,17 +2584,15 @@ const MODEL_TABS = [
   // rỗng là CHƯA CHỌN → chọn Auto xong bấm Spawn ăn "Pick a model", không đường nào ra.
   // Tab Gemini vẫn có Auto vì id của nó là "agy" — một giá trị thật, không lẫn với rỗng.
   // Alias đi theo bản mới nhất mà claude CLI biết (Anthropic API: fable → Fable 5.2, opus → Opus
-  // 5.5, sonnet → Sonnet 5.5, haiku → Haiku 5.5); id đầy đủ ghim đúng một bản. Cập nhật 2026-11-10.
+  // 5.6, sonnet → Sonnet 5.6, haiku → Haiku 5.5); id đầy đủ ghim đúng một bản. Cập nhật 2026-11-10.
   { engine: "claude", label: "Claude", note: "claude CLI · API credits Anthropic", models: [
     { id: "fable", name: "Fable · alias", desc: "Always the latest Fable — the most capable model, for the hardest and longest runs" },
     { id: "opus", name: "Opus · alias", desc: "Always the latest Opus — the best default for agentic coding" },
     { id: "sonnet", name: "Sonnet · alias", desc: "Always the latest Sonnet — daily coding at a lower price" },
     { id: "haiku", name: "Haiku · alias", desc: "Always the latest Haiku — fast and cheap" },
     { id: "claude-fable-5-2", name: "Fable 5.2", desc: "Most capable — deep reasoning and long autonomous work; costs the most (claude CLI 2.1.321+)" },
-    { id: "claude-opus-5-5", name: "Opus 5.5", desc: "Latest Opus — complex reasoning and long agentic work (claude CLI 2.1.280+)" },
-    { id: "claude-sonnet-5-5", name: "Sonnet 5.5", desc: "Latest Sonnet — strong everyday coding, 1M context (claude CLI 2.1.284+)" },
-    { id: "claude-opus-5-6", name: "Opus 5.6", desc: "Opus 5.6 — complex reasoning and long agentic work" },
-    { id: "claude-sonnet-5-6", name: "Sonnet 5.6", desc: "Sonnet 5.6 — strong everyday coding, 1M context" },
+    { id: "claude-opus-5-6", name: "Opus 5.6", desc: "Latest Opus — complex reasoning and long agentic work (claude CLI 2.1.354+)" },
+    { id: "claude-sonnet-5-6", name: "Sonnet 5.6", desc: "Latest Sonnet — strong everyday coding, 1M context (claude CLI 2.1.354+)" },
     { id: "claude-haiku-5-5", name: "Haiku 5.5", desc: "Latest Haiku — fastest and cheapest, 1M context (claude CLI 2.1.293+)" },
   ] },
   // Dựng sẵn = những gì agy 1.4 cho chọn (2026-11). Có agy trên máy thì agyLiveApply() THAY danh sách

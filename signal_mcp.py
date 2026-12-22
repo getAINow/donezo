@@ -403,7 +403,7 @@ async def spawn_subagent(from_role: str, playbook: str, brief: str, done_when: s
                          effort: str = "", workspace_id: str = "", card_id: int = 0, model: str = ""):
     """Delegate one unit of work to a new sub-agent (pstack style). Returns its subtask id at once;
     the orchestrator messages you [SUB-AGENT PASSED] or [SUB-AGENT FAILED] when it is done.
-    A verifier always runs Claude Opus 5.5; the sub-agent runs one of four models: Sonnet 5.5, Opus 5.5, Sonnet 5.6 or Opus 5.6 (see model).
+    A verifier always runs Claude Opus 5.6; the sub-agent runs Sonnet 5.6 or Opus 5.6 (see model).
 
     Args:
         from_role: your exact session name.
@@ -420,7 +420,7 @@ async def spawn_subagent(from_role: str, playbook: str, brief: str, done_when: s
                investigate, high otherwise. A verifier FAIL steps it up one level automatically,
                so start as low as the task honestly allows.
         model: sonnet = mechanical and normal work; opus = cross-module, concurrency, security,
-               hard bugs; sonnet-5.6 / opus-5.6 = the same on the 5.6 models (sonnet and opus mean 5.5).
+               hard bugs; the ids claude-sonnet-5-6 / claude-opus-5-6 also work.
                Empty = follow the starting effort (low/medium → sonnet, high/xhigh →
                opus). It never changes during the task; a FAIL raises only the effort.
         workspace_id: your workspace, if your name exists in several.

@@ -54,11 +54,10 @@ QUIET_KINDS = ("reflect",)
 # Verifier, reflect chạy đúng model này; builder chọn trong TEAM_MODELS lúc tạo — không theo
 # director, không theo setting team_models:* cũ (bị bỏ qua). Không đổi model giữa chừng (mất prompt
 # cache của phiên); khó thì nâng effort.
-TEAM_MODEL = "claude-opus-5-5"
-TEAM_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6")
-# Tên ngắn cho model builder: sonnet/opus = bản 5.5 (như trước), thêm -5.6 cho bản 5.6.
-MODEL_ALIASES = {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5",
-                 "sonnet-5.6": "claude-sonnet-5-6", "opus-5.6": "claude-opus-5-6"}
+# Chỉ chọn lúc tạo việc: việc cũ lưu id 5.5 vẫn chạy tiếp đúng id đó (không ai kiểm id đã lưu với TEAM_MODELS).
+TEAM_MODEL = "claude-opus-5-6"
+TEAM_MODELS = ("claude-sonnet-5-6", "claude-opus-5-6")
+MODEL_ALIASES = {"sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
 TEAM_EFFORTS = ("low", "medium", "high", "xhigh")
 VERIFY_EFFORT = "high"
 LEARN_WINDOW = 5       # learned start: nhìn bấy nhiêu việc xong gần nhất cùng playbook
@@ -588,7 +587,7 @@ def start_effort(workspace_id, playbook, effort=""):
 
 
 def builder_model(model, effort):
-    """'sonnet'/'opus' (bản 5.5), 'sonnet-5.6'/'opus-5.6', id đầy đủ → id; rỗng → theo effort. None = lạ."""
+    """'sonnet'/'opus', id đầy đủ → id; rỗng → theo effort. None = lạ."""
     if not model:
         return TEAM_MODELS[0] if effort in ("low", "medium") else TEAM_MODEL
     return model if model in TEAM_MODELS else MODEL_ALIASES.get(model)
