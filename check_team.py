@@ -261,10 +261,10 @@ def verifier_efforts(st_id):
 async def case_pinned_model():
     so.set_setting(f"team_models:{WS2}", json.dumps({"implement": "agy", "investigate": "agy",
                                                      "verify": "agy:gemini-3.1-pro-high"}))
-    opus = "claude-opus-5-5"   # literal: the pin itself is under test
+    opus = "claude-opus-5-6"   # literal: the pin itself is under test
     # Builder model follows the start effort (feature high → Opus, investigate medium → Sonnet).
     for label, model, playbook, want in (("agy", "agy:gemini-3.1-pro-high", "feature", opus),
-                                         ("son", "sonnet", "investigate", "claude-sonnet-5-5")):
+                                         ("son", "sonnet", "investigate", "claude-sonnet-5-6")):
         d = lead2(label, model)
         st = await run_one(d, playbook, build=["read"] if playbook == "investigate" else None)
         EFF.setdefault("a", []).append(st["id"])
@@ -312,7 +312,7 @@ async def case_step_up():
     st = await run_one("dir-eagy", "feature", effort="high", verify=("FAIL", "FAIL", "PASS"))
     EFF["c"].append(st["id"])
     check("c) the step-up stops at xhigh", efforts(st["session_id"]) == ["high", "xhigh", "xhigh"]
-          and st["effort"] == "xhigh" and models(st["session_id"]) == {"claude-opus-5-5"},
+          and st["effort"] == "xhigh" and models(st["session_id"]) == {"claude-opus-5-6"},
           f"{efforts(st['session_id'])} {models(st['session_id'])}")
 
 
@@ -364,17 +364,15 @@ async def case_director_line():
 
 
 async def case_builder_model():
-    """Builder runs Sonnet 5.5 or Opus 5.5; verifier stays Opus 5.5 at high; a FAIL keeps the model."""
-    sonnet, opus = "claude-sonnet-5-5", "claude-opus-5-5"   # literals: the pool itself is under test
+    """Builder runs Sonnet 5.6 or Opus 5.6; verifier stays Opus 5.6 at high; a FAIL keeps the model."""
+    sonnet, opus = "claude-sonnet-5-6", "claude-opus-5-6"   # literals: the pool itself is under test
     d = lead2("mod", "sonnet", so.create_workspace("model")["id"])   # own workspace: no learned step-up
     for label, kw, want in (("a", {"effort": "medium"}, (sonnet, "medium")),
                             ("b", {"effort": "high"}, (opus, "high")),
                             ("c", {"model": "sonnet", "effort": "xhigh"}, (sonnet, "xhigh")),
                             ("d", {"model": "opus", "effort": "low"}, (opus, "low")),
                             ("e", {"model": "claude-sonnet-5-6", "effort": "low"}, ("claude-sonnet-5-6", "low")),
-                            ("f", {"model": "claude-opus-5-6", "effort": "low"}, ("claude-opus-5-6", "low")),
-                            ("h", {"model": "sonnet-5.6", "effort": "high"}, ("claude-sonnet-5-6", "high")),
-                            ("i", {"model": "opus-5.6", "effort": "medium"}, ("claude-opus-5-6", "medium"))):
+                            ("f", {"model": "claude-opus-5-6", "effort": "low"}, ("claude-opus-5-6", "low"))):
         st = await run_one(d, "feature", **kw)
         EFF.setdefault("g", []).append(st["id"])
         got = (models(st["session_id"]), efforts(st["session_id"]))
@@ -399,8 +397,8 @@ async def case_builder_model():
           and [models(v["id"]) for v in vs] == [{opus}, {opus}] and verifier_efforts(st["id"]) == [["high"], ["high"]],
           f"{st['status']} builder={models(st['session_id'])} {efforts(st['session_id'])} "
           f"verifiers={[models(v['id']) for v in vs]} {verifier_efforts(st['id'])}")
-    st = await run_one(d, "feature", model="opus-5.6", effort="medium", verify=("FAIL", "PASS"))
-    check("gf6) a FAIL keeps the 5.6 builder id, only effort steps up; verifiers stay Opus 5.5",
+    st = await run_one(d, "feature", model="claude-opus-5-6", effort="medium", verify=("FAIL", "PASS"))
+    check("gf6) a FAIL keeps the 5.6 builder id, only effort steps up; verifiers stay Opus 5.6",
           st["status"] == "passed" and models(st["session_id"]) == {"claude-opus-5-6"}
           and efforts(st["session_id"]) == ["medium", "high"]
           and session_of(st["session_id"]).get("model") == "claude-opus-5-6",
@@ -410,10 +408,22 @@ async def case_builder_model():
     check("ge) a row with an empty/NULL model: no 'None', just the effort line",
           all("None" not in m and "\neffort: medium\n" in m for m in msgs), str(msgs)[:300])
     n = team._row("SELECT COUNT(*) n FROM subtasks")["n"]
-    bad = team.spawn_subagent(d, "feature", "x", "y", model="haiku")
-    check("gg) model='haiku' is refused naming the allowed values, and no row is made",
-          all(w in bad.get("error", "") for w in ("sonnet", "opus", sonnet, opus, "sonnet-5.6", "opus-5.6", "claude-sonnet-5-6", "claude-opus-5-6"))
-          and team._row("SELECT COUNT(*) n FROM subtasks")["n"] == n, str(bad))
+    for m in ("haiku", "claude-opus-5-5", "claude-sonnet-5-5", "sonnet-5.6", "opus-5.6"):
+        bad = team.spawn_subagent(d, "feature", "x", "y", model=m)
+        listed = bad.get("error", "").split("one of: ")[-1].split(" (or empty")[0]
+        check(f"gg) model={m!r} is refused listing exactly sonnet, opus and the two 5.6 ids; no row is made",
+              listed == "sonnet, opus, claude-sonnet-5-6, claude-opus-5-6"
+              and team._row("SELECT COUNT(*) n FROM subtasks")["n"] == n, str(bad))
+    # A row stored with a 5.5 id (queued before the upgrade) keeps that id, also on a fix round.
+    r = team.spawn_subagent(d, "feature", "do feature", "it works", effort="medium")
+    team._exec("UPDATE subtasks SET model = ? WHERE id = ?", ("claude-opus-5-5", r["id"]))   # no await since spawn: still queued
+    VERIFY_PLAN[r["id"]] = ["FAIL", "PASS"]
+    await drain()
+    st = team.get_subtask(r["id"])
+    check("gh) a stored claude-opus-5-5 row keeps running on claude-opus-5-5, also after a FAIL",
+          st["status"] == "passed" and st["model"] == "claude-opus-5-5"
+          and models(st["session_id"]) == {"claude-opus-5-5"} and len(efforts(st["session_id"])) == 2,
+          f"{st['status']} {st['model']} {models(st['session_id'])} {efforts(st['session_id'])}")
 
 
 TURN_VARS = ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS")
@@ -883,8 +893,8 @@ async def main():
     props = team._rows("SELECT * FROM skill_proposals WHERE subtask_id = ?", (rid,))
     check("reflection on a playbook with failures produces one proposal",
           rst.get("status") == "passed" and len(props) == 1, f"{r} {rst.get('status')} {rst.get('reason')}")
-    check("reflection starts with claude-opus-5-5 at high",
-          models(rst.get("session_id", "")) == {"claude-opus-5-5"} and efforts(rst.get("session_id", "")) == ["high"],
+    check("reflection starts with claude-opus-5-6 at high",
+          models(rst.get("session_id", "")) == {"claude-opus-5-6"} and efforts(rst.get("session_id", "")) == ["high"],
           f"{models(rst.get('session_id', ''))} {efforts(rst.get('session_id', ''))}")
     override = team.override_path(str(REPO), "feature")
     check("nothing is written before a human approves", not override.exists())
@@ -1113,7 +1123,7 @@ async def main():
           and gone["discarded"] == 1 and (repo / "app.py").exists() and not team.is_dirty(str(repo)),
           f"{st['reason']} {res}")
 
-    # ── a–f: Opus 5.5 pinned, effort per task, step-up on FAIL, learned start ─
+    # ── a–f: Opus 5.6 pinned, effort per task, step-up on FAIL, learned start ─
     # Own workspace: the learned start reads this workspace's history, so the cases above (which
     # stepped up plenty) must not leak into it. Each case runs on its own so a crash in one (on
     # code without effort support) is reported as that case failing, not as the whole file dying.
@@ -1181,7 +1191,7 @@ async def main():
         check("the reverify route is gone", r.status_code in (404, 405), str(r.status_code))
         r = await c.get("/api/team", params={"workspace_id": WS})
         check("the team state names the fixed model and the learned start per playbook, not model roles",
-              r.json().get("team_model") == "claude-opus-5-5" and "models" not in r.json()
+              r.json().get("team_model") == "claude-opus-5-6" and "models" not in r.json()
               and set(r.json().get("learned_effort", {})) == set(team.PLAYBOOKS), r.text[:200])
         r = await c.post("/api/signals", json={"to_role": "other", "from_role": "lead",
                                                "message": "x", "done_when": "y", "workspace_id": WS})

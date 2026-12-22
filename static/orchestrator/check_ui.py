@@ -550,7 +550,7 @@ if "s.term_queue" not in card or "waiting" not in card:
 check("the terminal is never killed by the browser for a signal or a run", gaps,
       "the single-writer rule lives on the server")
 
-# Đội chạy cố định Claude Opus 5.5 (team.TEAM_MODEL): picker model theo vai mà còn là người dùng
+# Đội chạy cố định Claude Opus 5.6 (team.TEAM_MODEL): picker model theo vai mà còn là người dùng
 # chọn Gemini, server lặng lẽ bỏ qua, và /api/team/models đã không còn.
 gaps = set()
 for needle in ("team-models", "teamModel", "TEAM_ROLES", "TEAM.models", "/api/team/models", "Models per role"):
@@ -561,7 +561,15 @@ if 'id="trs-models"' not in HTML or "TEAM.learned_effort" not in JS or "s.effort
 check("the dashboard knows the 5.6 models and lists builder models with commas",
       {x for x in ('name: "Sonnet 5.6"', 'name: "Opus 5.6"', 'join(", ")') if x not in JS}, "app.js model table")
 check("the Team tab has no per-role model pickers", gaps,
-      "sub-agents always run Claude Opus 5.5; only effort varies")
+      "sub-agents always run Claude Opus 5.6; only effort varies")
+
+# Model 5.5 đã bỏ khỏi picker; agent cũ còn lưu id đó vẫn hiện "Opus 5.5" và dialog không đổi model của nó.
+tabs = JS[JS.find("const MODEL_TABS"):JS.find("const AGY_FALLBACK")]
+check("the picker lists the 5.6 models only; old 5.5 ids keep a readable label",
+      {x for x in ('id: "claude-opus-5-6"', 'id: "claude-sonnet-5-6"') if x not in tabs}
+      | {x for x in ('id: "claude-opus-5-5"', 'id: "claude-sonnet-5-5"') if x in tabs}
+      | {x for x in ('"claude-opus-5-5": "Opus 5.5"', '"claude-sonnet-5-5": "Sonnet 5.5"', "LEGACY_MODELS[cur]")
+         if x not in JS}, "MODEL_TABS, LEGACY_MODELS")
 
 # Nút thu sidebar: rail hẹp (<900px) và rail người dùng chọn là MỘT bộ rule — chép riêng một khối
 # cho class thu gọn thì sửa một bên là hai bên lệch nhau.

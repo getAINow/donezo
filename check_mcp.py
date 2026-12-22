@@ -388,7 +388,7 @@ async def tool_spawn_model():
           params.get("model") and params["model"].default == ""
           and "model: sonnet" in (signal_mcp.spawn_subagent.__doc__ or ""), str(list(params)))
     got = {}
-    for model in ("sonnet", "claude-opus-5-5", "", "opus-5.6", "sonnet-5.6"):
+    for model in ("sonnet", "opus", "claude-opus-5-6", ""):
         res = await signal_mcp.spawn_subagent(from_role="lead-m", playbook="investigate", brief="x",
                                               done_when="y", effort="low", model=model)
         st = team.get_subtask(res.split()[1]) if res.startswith("Sub-agent") else {}
@@ -396,8 +396,8 @@ async def tool_spawn_model():
         if st:
             team.cancel(st["id"])
     check("model passes through the tool: sonnet / full id / empty (low → Sonnet)",
-          got == {"sonnet": "claude-sonnet-5-5", "claude-opus-5-5": "claude-opus-5-5", "": "claude-sonnet-5-5",
-                 "opus-5.6": "claude-opus-5-6", "sonnet-5.6": "claude-sonnet-5-6"},
+          got == {"sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6", "claude-opus-5-6": "claude-opus-5-6",
+                 "": "claude-sonnet-5-6"},
           str(got))
     n = team._row("SELECT COUNT(*) n FROM subtasks")["n"]
     res = await signal_mcp.spawn_subagent(from_role="lead-m", playbook="feature", brief="x",
