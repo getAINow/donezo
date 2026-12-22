@@ -369,6 +369,8 @@ async def case_builder_model():
     d = lead2("mod", "sonnet", so.create_workspace("model")["id"])   # own workspace: no learned step-up
     for label, kw, want in (("a", {"effort": "medium"}, (sonnet, "medium")),
                             ("b", {"effort": "high"}, (opus, "high")),
+                            ("a2", {"effort": "low"}, (sonnet, "low")),
+                            ("b2", {"effort": "xhigh"}, (opus, "xhigh")),
                             ("c", {"model": "sonnet", "effort": "xhigh"}, (sonnet, "xhigh")),
                             ("d", {"model": "opus", "effort": "low"}, (opus, "low")),
                             ("e", {"model": "claude-sonnet-5-6", "effort": "low"}, ("claude-sonnet-5-6", "low")),
