@@ -57,7 +57,7 @@ role works like a director, handing its work to sub-agents that a verifier check
   step, verdict and diff; the director's decision log; who may message whom; the model and effort each task ran at;
   your workflows and their runs; **Reflect**, which turns failed runs into a playbook change you
   approve.
-- Sub-agents run Claude Sonnet 5.5 or Opus 5.5, picked per task by the director (by default low
+- Sub-agents run Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 or Opus 5.6, picked per task by the director (by default low
   and medium effort run Sonnet, high and xhigh run Opus). Verifiers always run Opus 5.5. A FAIL
   steps the builder's effort up one level (to xhigh at most).
 

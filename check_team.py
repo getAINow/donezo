@@ -370,7 +370,11 @@ async def case_builder_model():
     for label, kw, want in (("a", {"effort": "medium"}, (sonnet, "medium")),
                             ("b", {"effort": "high"}, (opus, "high")),
                             ("c", {"model": "sonnet", "effort": "xhigh"}, (sonnet, "xhigh")),
-                            ("d", {"model": "opus", "effort": "low"}, (opus, "low"))):
+                            ("d", {"model": "opus", "effort": "low"}, (opus, "low")),
+                            ("e", {"model": "claude-sonnet-5-6", "effort": "low"}, ("claude-sonnet-5-6", "low")),
+                            ("f", {"model": "claude-opus-5-6", "effort": "low"}, ("claude-opus-5-6", "low")),
+                            ("h", {"model": "sonnet-5.6", "effort": "high"}, ("claude-sonnet-5-6", "high")),
+                            ("i", {"model": "opus-5.6", "effort": "medium"}, ("claude-opus-5-6", "medium"))):
         st = await run_one(d, "feature", **kw)
         EFF.setdefault("g", []).append(st["id"])
         got = (models(st["session_id"]), efforts(st["session_id"]))
@@ -395,6 +399,12 @@ async def case_builder_model():
           and [models(v["id"]) for v in vs] == [{opus}, {opus}] and verifier_efforts(st["id"]) == [["high"], ["high"]],
           f"{st['status']} builder={models(st['session_id'])} {efforts(st['session_id'])} "
           f"verifiers={[models(v['id']) for v in vs]} {verifier_efforts(st['id'])}")
+    st = await run_one(d, "feature", model="opus-5.6", effort="medium", verify=("FAIL", "PASS"))
+    check("gf6) a FAIL keeps the 5.6 builder id, only effort steps up; verifiers stay Opus 5.5",
+          st["status"] == "passed" and models(st["session_id"]) == {"claude-opus-5-6"}
+          and efforts(st["session_id"]) == ["medium", "high"]
+          and session_of(st["session_id"]).get("model") == "claude-opus-5-6",
+          f"{st['status']} {models(st['session_id'])} {efforts(st['session_id'])}")
     old = team.get_subtask(EFF["g"][0])
     msgs = [team._outcome_msg({**old, "model": m}, True) for m in ("", None)]
     check("ge) a row with an empty/NULL model: no 'None', just the effort line",
@@ -402,7 +412,7 @@ async def case_builder_model():
     n = team._row("SELECT COUNT(*) n FROM subtasks")["n"]
     bad = team.spawn_subagent(d, "feature", "x", "y", model="haiku")
     check("gg) model='haiku' is refused naming the allowed values, and no row is made",
-          all(w in bad.get("error", "") for w in ("sonnet", "opus", sonnet, opus))
+          all(w in bad.get("error", "") for w in ("sonnet", "opus", sonnet, opus, "sonnet-5.6", "opus-5.6", "claude-sonnet-5-6", "claude-opus-5-6"))
           and team._row("SELECT COUNT(*) n FROM subtasks")["n"] == n, str(bad))
 
 

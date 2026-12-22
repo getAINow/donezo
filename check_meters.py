@@ -68,6 +68,8 @@ so.register_session("card-a", "alpha", cwd=str(TMP), model="", workspace_id=WS)
 so.register_session("card-b", "beta", cwd=str(TMP), model="", workspace_id=WS)
 so.register_session("card-g", "gamma", cwd=str(TMP), model="agy-default", workspace_id=WS)
 so.register_session("card-o", "opus", cwd=str(TMP), model="claude-opus-5-5", effort="high", workspace_id=WS)
+so.register_session("card-s6", "s6", cwd=str(TMP), model="claude-sonnet-5-6", effort="low", workspace_id=WS)
+so.register_session("card-o6", "o6", cwd=str(TMP), model="claude-opus-5-6", effort="low", workspace_id=WS)
 so.register_session("card-u", "odd", cwd=str(TMP), model="claude-opus-5-5", effort="turbo", workspace_id=WS)
 so.register_session("card-n", "nomodel", cwd=str(TMP), model="", effort="high", workspace_id=WS)
 so.register_session("card-y", "agy", cwd=str(TMP), model="agy:gemini-3.1-pro-high", effort="high",
@@ -257,6 +259,12 @@ async def background():
 
     await so._run_claude(so.get_session("card-o"), "hello", on_event=noop)
     cmd_o = json.loads(ARGV.read_text())
+    for sid, mid in (("card-s6", "claude-sonnet-5-6"), ("card-o6", "claude-opus-5-6")):
+        await so._run_claude(so.get_session(sid), "hello", on_event=noop)
+        m6 = so.METERS.get(sid) or {}
+        check(f"a {mid} run is launched with that id and its cost is the CLI's, not zero or unknown",
+              json.loads(ARGV.read_text())[json.loads(ARGV.read_text()).index("--model") + 1] == mid
+              and m6.get("cost") == 0.4321 and m6.get("cost_src") == "run", m6)
     check("a background run keeps --model/--effort right after --permission-mode",
           cmd_o[-6:] == ["--permission-mode", so.DEFAULT_PERMISSION_MODE, "--model", "claude-opus-5-5",
                          "--effort", "high"], cmd_o)

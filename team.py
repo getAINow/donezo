@@ -55,7 +55,10 @@ QUIET_KINDS = ("reflect",)
 # director, không theo setting team_models:* cũ (bị bỏ qua). Không đổi model giữa chừng (mất prompt
 # cache của phiên); khó thì nâng effort.
 TEAM_MODEL = "claude-opus-5-5"
-TEAM_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
+TEAM_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6")
+# Tên ngắn cho model builder: sonnet/opus = bản 5.5 (như trước), thêm -5.6 cho bản 5.6.
+MODEL_ALIASES = {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5",
+                 "sonnet-5.6": "claude-sonnet-5-6", "opus-5.6": "claude-opus-5-6"}
 TEAM_EFFORTS = ("low", "medium", "high", "xhigh")
 VERIFY_EFFORT = "high"
 LEARN_WINDOW = 5       # learned start: nhìn bấy nhiêu việc xong gần nhất cùng playbook
@@ -585,10 +588,10 @@ def start_effort(workspace_id, playbook, effort=""):
 
 
 def builder_model(model, effort):
-    """'sonnet'/'opus'/id đầy đủ → id; rỗng → theo effort khởi đầu. None = giá trị lạ."""
+    """'sonnet'/'opus' (bản 5.5), 'sonnet-5.6'/'opus-5.6', id đầy đủ → id; rỗng → theo effort. None = lạ."""
     if not model:
         return TEAM_MODELS[0] if effort in ("low", "medium") else TEAM_MODEL
-    return next((m for m in TEAM_MODELS if model in (m, m.split("-")[1])), None)
+    return model if model in TEAM_MODELS else MODEL_ALIASES.get(model)
 
 
 def effort_line(st):
@@ -759,7 +762,7 @@ def spawn_subagent(director_id, playbook, brief, done_when, title="", effort="",
                          f"playbook's default)"}
     model = str(model or "").strip().lower()
     if model and not builder_model(model, ""):
-        return {"error": f"model must be one of: sonnet, opus, {', '.join(TEAM_MODELS)} (or empty to "
+        return {"error": f"model must be one of: {', '.join((*MODEL_ALIASES, *TEAM_MODELS))} (or empty to "
                          f"follow the effort: low/medium → sonnet, high/xhigh → opus)"}
     if _active_count(director_id) >= MAX_ACTIVE:
         return {"error": f"{MAX_ACTIVE} sub-agents are already active for you — wait for one to "
