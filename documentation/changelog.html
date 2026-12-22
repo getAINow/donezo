@@ -68,7 +68,7 @@
   <div class="release-body">
   <h3>New</h3>
   <ul>
-    <li>Claude Opus 5.6 and Sonnet 5.6: both can be picked for an agent, and a director can run a sub-agent on them with <code>sonnet-5.6</code> or <code>opus-5.6</code>. Defaults are unchanged: sub-agents follow the effort to Sonnet 5.5 or Opus 5.5, and verifiers run Opus 5.5.</li>
+    <li>Claude Opus 5.6 and Sonnet 5.6 replace Opus 5.5 and Sonnet 5.5. Sub-agents run Sonnet 5.6 (low and medium effort) or Opus 5.6 (high and xhigh), and verifiers run Opus 5.6. The model picker offers the 5.6 models in place of the 5.5 ones. An agent or task already set to a 5.5 model keeps running on it.</li>
     <li>Desktop window (Linux, from source): <code>python donezo_app.py</code> opens Donezo in its own window instead of a browser tab. It uses the running server or starts one in the background; closing the window asks before leaving agents running. Needs <code>pip install -r requirements-desktop.txt</code>; without it, Donezo opens in your browser as before.</li>
     <li>Librarian: one agent for the whole computer, outside your workspaces, that collects general knowledge from the agents you name in any workspace and keeps it as skills in a library shared by every workspace. You approve, change and remove skills by chatting in its terminal; a message from another agent can never approve one.</li>
     <li>Skill library: a new agent is shown the library when it is created and takes or declines each skill. A taken skill is written into the end of its playbook, so it is read on every message; a decline is recorded with its reason.</li>
