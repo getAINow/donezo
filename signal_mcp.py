@@ -403,7 +403,7 @@ async def spawn_subagent(from_role: str, playbook: str, brief: str, done_when: s
                          effort: str = "", workspace_id: str = "", card_id: int = 0, model: str = ""):
     """Delegate one unit of work to a new sub-agent (pstack style). Returns its subtask id at once;
     the orchestrator messages you [SUB-AGENT PASSED] or [SUB-AGENT FAILED] when it is done.
-    A verifier always runs Claude Opus 5.5; the sub-agent runs Sonnet 5.5 or Opus 5.5 (see model).
+    A verifier always runs Claude Opus 5.5; the sub-agent runs one of four models: Sonnet 5.5, Opus 5.5, Sonnet 5.6 or Opus 5.6 (see model).
 
     Args:
         from_role: your exact session name.

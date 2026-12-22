@@ -280,7 +280,8 @@ sub-agent show its task id. Read it when you want to know why the work was split
     pairs you listed. Add them with <span class="ui">Add edge</span>, or with
     <span class="ui">Learn from recent signals</span>. People and sub-agent results always get through.</li>
   <li><span class="ui">Sub-agents and verifiers</span>: whatever model the director uses, a sub-agent runs
-    Claude Sonnet 5.5 or Opus 5.5 and a verifier always runs Opus 5.5. The director picks the sub-agent's model; if it
+    one of four models (Sonnet 5.5, Opus 5.5, Sonnet 5.6 or Opus 5.6) and a verifier always runs Opus 5.5. The director picks the sub-agent's model
+    (<code>sonnet-5.6</code> and <code>opus-5.6</code> pick the 5.6 ones; <code>sonnet</code> and <code>opus</code> mean 5.5); if it
     does not, low or medium effort gets Sonnet 5.5 and high or xhigh gets Opus 5.5. Each sub-agent shows its model next
     to its effort. The line also shows the <em>learned start</em>: the effort each playbook starts at right now.</li>
 </ul>

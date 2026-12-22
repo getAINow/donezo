@@ -558,6 +558,8 @@ for needle in ("team-models", "teamModel", "TEAM_ROLES", "TEAM.models", "/api/te
         gaps.add(f"{needle} is still in the dashboard")
 if 'id="trs-models"' not in HTML or "TEAM.learned_effort" not in JS or "s.effort_line" not in JS:
     gaps.add("the Team tab must show the fixed model with the learned start, and each card its effort")
+check("the dashboard knows the 5.6 models and lists builder models with commas",
+      {x for x in ('name: "Sonnet 5.6"', 'name: "Opus 5.6"', 'join(", ")') if x not in JS}, "app.js model table")
 check("the Team tab has no per-role model pickers", gaps,
       "sub-agents always run Claude Opus 5.5; only effort varies")
 

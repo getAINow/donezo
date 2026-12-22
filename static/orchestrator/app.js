@@ -2591,6 +2591,8 @@ const MODEL_TABS = [
     { id: "claude-fable-5-2", name: "Fable 5.2", desc: "Most capable — deep reasoning and long autonomous work; costs the most (claude CLI 2.1.321+)" },
     { id: "claude-opus-5-5", name: "Opus 5.5", desc: "Latest Opus — complex reasoning and long agentic work (claude CLI 2.1.280+)" },
     { id: "claude-sonnet-5-5", name: "Sonnet 5.5", desc: "Latest Sonnet — strong everyday coding, 1M context (claude CLI 2.1.284+)" },
+    { id: "claude-opus-5-6", name: "Opus 5.6", desc: "Opus 5.6 — complex reasoning and long agentic work, same price as Opus 5.5" },
+    { id: "claude-sonnet-5-6", name: "Sonnet 5.6", desc: "Sonnet 5.6 — strong everyday coding, 1M context, same price as Sonnet 5.5" },
     { id: "claude-haiku-5-5", name: "Haiku 5.5", desc: "Latest Haiku — fastest and cheapest, 1M context (claude CLI 2.1.293+)" },
   ] },
   // Dựng sẵn = những gì agy 1.4 cho chọn (2026-11). Có agy trên máy thì agyLiveApply() THAY danh sách
@@ -4152,7 +4154,7 @@ function teamRender() {
     || `<span class="hint">No edges. ${TEAM.graph_mode === "enforced" ? "Enforced with no edges: agents cannot signal each other." : "Open: any agent may signal any other."}</span>`;
   const ne = TEAM.edges.length;
   $("trs-graph").textContent = `${TEAM.graph_mode === "enforced" ? "Enforced" : "Open"} · ${ne} link${ne === 1 ? "" : "s"}`;
-  $("trs-models").textContent = `Builders run ${(TEAM.team_models || []).map(modelLabel).join(" or ")}, verifiers ${modelLabel(TEAM.team_model)} · learned start: ${
+  $("trs-models").textContent = `Builders run ${(TEAM.team_models || []).map(modelLabel).join(", ")}, verifiers ${modelLabel(TEAM.team_model)} · learned start: ${
     Object.entries(TEAM.learned_effort || {}).map(([p, e]) => `${p} ${e}`).join(", ")}`;
   const np = TEAM.proposals.filter((p) => p.status === "pending").length;
   $("trs-props").textContent = np ? `${np} suggestion${np === 1 ? "" : "s"} to review` : "Reflect on failed runs";
