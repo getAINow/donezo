@@ -61,7 +61,7 @@ Never guess a file path, a symbol or an API. Read the real thing first.
     start as low as the task honestly allows.
   - `model`: four models — `sonnet` = mechanical and normal work; `opus` = cross-module, concurrency,
     security, hard bugs; `sonnet-5.6` / `opus-5.6` (or the ids `claude-sonnet-5-6` / `claude-opus-5-6`)
-    run the newer 5.6 models at the same price. Empty follows the effort (`low`/`medium` → Sonnet 5.5,
+    run the newer 5.6 models. Empty follows the effort (`low`/`medium` → Sonnet 5.5,
     `high`/`xhigh` → Opus 5.5); `sonnet` and `opus` mean the 5.5 models.
     A verifier always runs Claude Opus 5.5.
 - `list_subagents(from_role="<ROLE_NAME>")` — status of everything you delegated.

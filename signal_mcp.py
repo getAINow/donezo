@@ -420,7 +420,8 @@ async def spawn_subagent(from_role: str, playbook: str, brief: str, done_when: s
                investigate, high otherwise. A verifier FAIL steps it up one level automatically,
                so start as low as the task honestly allows.
         model: sonnet = mechanical and normal work; opus = cross-module, concurrency, security,
-               hard bugs. Empty = follow the starting effort (low/medium → sonnet, high/xhigh →
+               hard bugs; sonnet-5.6 / opus-5.6 = the same on the 5.6 models (sonnet and opus mean 5.5).
+               Empty = follow the starting effort (low/medium → sonnet, high/xhigh →
                opus). It never changes during the task; a FAIL raises only the effort.
         workspace_id: your workspace, if your name exists in several.
         card_id: the board card this works on (board_list); it follows the sub-agent's status.
