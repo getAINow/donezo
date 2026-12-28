@@ -92,6 +92,7 @@
   </ul>
   <h3>Fixed</h3>
   <ul>
+    <li>A message for an agent with an open terminal was held back while three or more agents were running in the background, so a director could wait many minutes for a sub-agent's report. It is now pasted as soon as the terminal is free.</li>
     <li>Signals to an agent's terminal no longer get stuck or delivered twice when Claude changes its session id (for example after Left Arrow opens agent view, or a reload forks the conversation). Reopen terminals that were already open to get the fix.</li>
     <li>A signal whose terminal closes in the middle of its turn is put back in the queue once instead of being marked failed.</li>
     <li>Voice dictation in a Claude terminal: when a spoken message was sent without pressing Enter, Donezo kept treating the terminal as "still typing" and held back sub-agent reports and other signals for it. They now arrive.</li>
