@@ -663,22 +663,27 @@
   .team-wrap { width: 100%; max-width: 1480px; margin: 0 auto; display: grid; gap: 16px; min-width: 0; }
   .team-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
   .team-head > button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; }
-  .team-stats { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .team-stat { display: inline-flex; align-items: baseline; gap: 5px; font-size: 12px; color: var(--muted);
-    background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; }
-  .team-stat b { font-variant-numeric: tabular-nums; color: var(--text); }
-  .team-stat.live b { color: var(--blue); } .team-stat.ok b { color: var(--green); }
-  .team-stat.bad b { color: var(--red); } .team-stat.warn b { color: var(--amber-ink); }
-  /* Bảng + cột phải; dưới ~1100px cột phải xuống dưới. min-width:0 cả chuỗi: bảng cuộn NGANG
-     trong chính nó, không đẩy cả trang ra. */
-  .team-main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+  .team-back { font-size: 12px; color: var(--muted); }
+  .team-back b { font-variant-numeric: tabular-nums; color: var(--text); }
+  :is(.team-head, .team-main, .team-pipe)[hidden] { display: none; }
+  /* Pipeline chiếm cả bề ngang; dưới nó: workflow + cột phải (dưới ~1100px thì xếp dọc, không có
+     workflow nào thì chỉ còn cột phải). min-width:0 cả chuỗi để chữ dài không đẩy trang ra. */
+  .team-main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start;
+    margin-top: 8px; }
+  .team-main:has(> .team-wf[hidden]) { grid-template-columns: minmax(0, 1fr); }
   @media (max-width: 1100px) { .team-main { grid-template-columns: minmax(0, 1fr); } }
-  .team-pipe { min-width: 0; }
+  .team-pipe { display: grid; gap: 12px; min-width: 0; }
+  .team-pipe > button { justify-self: center; }
   .team-more { min-height: 1px; padding: 8px 15px; text-align: center; }
-  .team-lead { margin: 0 0 12px; color: var(--muted); max-width: 76ch; line-height: 1.5; }
-  .team-lead b { color: var(--text); font-weight: 600; }
   .team-board { display: grid; grid-template-columns: repeat(4, minmax(180px, 1fr)); gap: 12px;
     overflow-x: auto; padding-bottom: 4px; }
+  /* Cột của Team không hẹp hơn 240px: thiếu chỗ thì hai cột, rồi một, không cuộn ngang. */
+  #team-board { grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: visible; padding: 0; }
+  @media (max-width: 1060px) { #team-board { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 20px; } }
+  @media (max-width: 560px) { #team-board { grid-template-columns: minmax(0, 1fr); } }
+  .tb-empty.team-empty:not([hidden]) { display: grid; justify-items: center; gap: 8px; padding: 40px 16px; }
+  .team-empty b { color: var(--text); font-size: 13.5px; }
+  .team-empty button { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 6px 14px; font-size: 13px; }
   .tb-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .tb-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .tb-head .n { color: var(--muted); font-weight: 450; font-variant-numeric: tabular-nums; }
@@ -697,18 +702,18 @@
   .st-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .st-chip { font-size: 10.5px; color: var(--muted); background: var(--panel2); border-radius: 5px;
     padding: 1px 6px; flex: none; }
-  /* Hẹp thì nhánh co trước, tên director co sau. */
   .st-who { font-size: 11px; color: var(--muted); flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .st-br { margin-left: auto; flex: 0 6 auto; font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 0;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .st-title { font-weight: 600; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
   .st-live { display: flex; gap: 6px; align-items: baseline; color: var(--muted); min-width: 0; }
   .st-live .s { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .st-prog { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin: 4px 0 2px; }
   .st-prog span { height: 3px; border-radius: 2px; background: var(--border); }
   .st-prog span.done { background: var(--green); } .st-prog span.now { background: var(--blue); }
-  .st-meta { display: flex; gap: 8px; color: var(--muted); font-size: 11px; }
-  .st-meta .st-age { margin: 0 0 0 auto; }
+  /* Khâu vừa xong: phần của nó đầy lên một lần. */
+  .st-prog span.fill { background: linear-gradient(var(--green), var(--green)) no-repeat var(--border);
+    animation: st-fill .5s ease-out; }
+  @keyframes st-fill { from { background-size: 0 100%; } to { background-size: 100% 100%; } }
+  .st-line { color: var(--muted); font-size: 11.5px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .st-box { background: var(--bg); border-radius: var(--r-ctl); padding: 7px 9px; color: var(--text);
     overflow-wrap: anywhere; }
   .st-box > div:first-child { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
@@ -718,18 +723,13 @@
   /* Đỏ thuần trên nền đỏ nhạt của theme sáng chỉ ~4.2:1 — pha chữ cho đủ 4.5:1 (như --amber-ink). */
   .st-box.bad > div:first-child { color: color-mix(in srgb, var(--red) 80%, var(--text)); }
   .st-box code { font-size: 11px; color: inherit; }
-  .st-ok { color: var(--green); }
-  .st-ok code { color: inherit; }
   .st-note { color: var(--muted); font-size: 11px; }
   .st-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
   .st-acts button { font-size: 11.5px; padding: 4px 11px; }
   .st-acts button.st-sec { border-color: transparent; background: transparent; color: var(--muted); padding: 4px 6px; }
   .st-acts button.st-sec:hover { color: var(--text); background: var(--panel2); }
   .st-card details summary { cursor: pointer; color: var(--muted); font-size: 11.5px; }
-  /* Details nằm cạnh nút chính; mở ra thì chiếm hết hàng — nút phụ ở đầu phần mở. */
-  .st-acts > details { flex: 1 1 auto; min-width: 0; }
-  .st-acts > details[open] { flex-basis: 100%; }
-  .st-acts .st-acts { margin: 0; }
+  .st-state { margin-left: auto; color: var(--muted); font-size: 11.5px; }
   .st-card details > div { display: grid; gap: 4px; margin-top: 6px; }
   .st-card details pre, .team-props pre, .tm-pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 11px;
     line-height: 1.5; max-height: 220px; overflow: auto; background: var(--bg); border: 1px solid var(--border);
@@ -738,11 +738,11 @@
   /* Đường dẫn worktree / lệnh dài không có chỗ ngắt: không bẻ thì cả card phình ra đè cột bên. */
   .st-card details .hint, .st-card details pre { overflow-wrap: anywhere; }
   /* Workflow runs: one st-card per run, its steps a vertical list so a narrow screen never scrolls sideways. */
-  .team-wf { display: grid; gap: 10px; margin: 0 0 16px; }
+  .team-wf { display: grid; gap: 10px; min-width: 0; }
   .team-wf[hidden] { display: none; }
   .team-wf h3 { margin: 0; font-size: 13px; font-weight: 600; }
-  .wf-runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
-  .wf-defs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; }
+  .wf-runs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; }
+  .wf-defs { display: grid; gap: 6px; }
   .wf-defs:empty { display: none; }
   .wf-sub { grid-column: 1 / -1; font-size: 12px; font-weight: 600; color: var(--muted); }
   .wf-runs-head { display: flex; align-items: center; gap: 8px; }
@@ -750,7 +750,17 @@
   .wf-runs .wf-step { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
   .wf-runs .wf-step > :first-child { flex: 1; min-width: 0; }
   .wf-runs .wf-step .st-acts { margin: 0; flex: none; }
-  .wf-def { min-width: 0; overflow-wrap: anywhere; }
+  .st-card.wf-def { padding: 0; overflow-wrap: anywhere; }
+  .wf-def > details > summary { display: flex; align-items: center; gap: 8px; padding: 9px 12px; color: var(--text);
+    font-size: 12.5px; list-style: none; }
+  .wf-def > details > summary::-webkit-details-marker { display: none; }
+  .wf-def > details > summary::before { content: "\25B8"; flex: none; color: var(--muted); }
+  .wf-def > details[open] > summary::before { content: "\25BE"; }
+  .wf-def > details > summary > b { flex: none; max-width: 40%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wf-purpose { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wf-def > details[open] .wf-purpose { white-space: normal; }
+  .wf-def > details > .hint { margin: 0 12px; }
+  .wf-def > details > .wf-steps { margin: 6px 12px 12px; }
   .wf-def .chips { margin-top: 4px; }
   .wf-def .wf-step > b::before { content: attr(data-n) ". "; }
   .wf-def .wf-step details { margin-top: 4px; }
@@ -759,7 +769,9 @@
   .st-card.wf-done { border-color: color-mix(in srgb, var(--green) 45%, var(--border)); }
   .st-card.wf-stopped { border-color: color-mix(in srgb, var(--red) 50%, var(--border)); }
   .st-card.wf-cancelled { opacity: .8; }
-  .wf-steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+  .wf-steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+  .wf-step:has(details[open]) { grid-column: 1 / -1; }
   .wf-step { border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 5px 8px; min-width: 0;
     overflow-wrap: anywhere; }
   .wf-step summary { cursor: pointer; }
@@ -784,7 +796,6 @@
   .wf-step pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 11px; line-height: 1.5; max-height: 220px;
     overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 7px 9px; }
   .team-side { display: grid; gap: 16px; min-width: 0; }
-  .team-sub { padding: 8px 15px 0; margin: 0; }
   .tl { list-style: none; margin: 10px 15px 15px; padding: 0 0 0 14px; border-left: 2px solid var(--border);
     display: grid; gap: 14px; }
   .tl li { position: relative; min-width: 0; overflow-wrap: anywhere; }
@@ -795,8 +806,7 @@
   .tl .why { font-size: 12px; color: var(--muted); }
   .tl details summary { cursor: pointer; font-size: 11px; color: var(--muted); }
   .tl .hint { margin: 0; }
-  .team-rules .rule { border-bottom: 1px solid var(--border); }
-  .team-rules .rule:last-child { border-bottom: none; }
+  .team-rules .rule { border-top: 1px solid var(--border); }
   .rule > summary { list-style: none; display: flex; align-items: center; gap: 10px; min-height: 48px;
     padding: 8px 15px; cursor: pointer; }
   .rule > summary::-webkit-details-marker { display: none; }
@@ -820,14 +830,23 @@
   .modal.td { width: min(620px, 100%); }
   .td-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   @media (max-width: 560px) { .td-two { grid-template-columns: 1fr; } }
-  .df-add { color: var(--green); background: var(--green-soft); display: block; }
-  .df-del { color: var(--red); background: var(--red-soft); display: block; }
-  .df-hunk { color: var(--blue); display: block; }
+  .df-l { display: block; }
+  .df-add { color: var(--green); background: var(--green-soft); }
+  .df-del { color: var(--red); background: var(--red-soft); }
+  .df-hunk { color: var(--blue); }
   /* Đội trong panel của director (300px): card xếp dọc, chữ meta xuống dòng thay vì tràn. */
   .insp-team { display: grid; gap: 8px; min-width: 0; }
   .insp-team .st-card { padding: 10px; gap: 5px; box-shadow: none; }
   .insp-team .st-acts button { padding: 3px 8px; }
   #insp-team > button { justify-self: start; }
+  /* Chỉ card đổi cột được chụp (teamRender đặt view-transition-name), phần còn lại của trang đứng yên. */
+  :root { view-transition-name: none; }
+  @media (prefers-reduced-motion: reduce) {
+    :is(#tab-team, #insp-team, .drawer), :is(#tab-team, #insp-team, .drawer) *,
+    :is(#tab-team, #insp-team, .drawer) *::before, :is(#tab-team, #insp-team, .drawer) *::after {
+      transition: none !important; animation: none !important; }
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  }
   .crew-badge { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; flex: none;
     background: var(--blue-soft); color: var(--blue); border: none; cursor: pointer; }
 
@@ -1227,6 +1246,16 @@
     border-bottom: 1px solid var(--border); }
   .drawer-head h3 { margin: 0; font-size: 13.5px; }
   .drawer-head .spacer { flex: 1; }
+  .drawer:focus { outline: none; }
+  .drawer-head button { flex: none; }
+  /* Chi tiết một việc của đội (teamDetails): nút, bảng số liệu, rồi từng phần chữ trên cả bề ngang. */
+  .dr-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .dr-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 16px; margin: 0; font-size: 12px; }
+  .dr-facts dt { color: var(--muted); }
+  .dr-facts dd { margin: 0; overflow-wrap: anywhere; }
+  .dr-sec h4 { margin: 18px 0 6px; font-size: 12.5px; font-weight: 600; }
+  .dr-sec pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; line-height: 1.55;
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 9px 11px; }
   .drawer-body { flex: 1; overflow-y: auto; padding: 12px 15px; background: var(--bg); }
   /* Danh sách cửa sổ trong drawer */
   .ev { display: flex; gap: 9px; padding: 7px 10px; margin: 5px 0; background: var(--panel);
@@ -1599,8 +1628,8 @@
          hợp đồng "Done means" trước khi việc được tính là xong. Toàn bộ do renderTeam() dựng. -->
     <div id="tab-team" hidden>
       <div class="team-wrap">
-        <div class="team-head">
-          <div id="team-stats" class="team-stats"></div>
+        <div id="team-head" class="team-head">
+          <span id="team-stats" class="team-back" title="Tasks a verifier sent back to their builder in the last 24 hours"></span>
           <span class="spacer"></span>
           <select id="team-dir" class="mini" onchange="teamReset()" title="Whose sub-agents to show" hidden></select>
           <select id="team-filter" class="mini" onchange="teamReset()" title="Which subtasks to show">
@@ -1610,37 +1639,38 @@
           </select>
           <button class="primary" onclick="teamDelegateOpen()"><svg class="ic sm"><use href="#i-plus"/></svg> Delegate a task</button>
         </div>
-        <div class="team-main">
-          <section aria-label="Sub-agent pipeline" class="team-pipe">
-            <section id="team-wf" class="team-wf" aria-label="Workflows" hidden>
-              <h3>Workflows</h3>
-              <div id="team-wf-defs" class="wf-defs"></div>
-              <div class="wf-sub wf-runs-head">Runs
-                <select id="wf-filter" class="mini" onchange="teamLoad()" title="Which ended runs to show; a running one is always shown">
-                  <option value="done" selected>Done</option>
-                  <option value="all">All</option>
-                  <option value="stopped">Stopped</option>
-                  <option value="cancelled">Cancelled</option>
-                </select></div>
-              <div id="team-wf-runs" class="wf-runs"></div>
-            </section>
-            <p class="team-lead">Each sub-agent works in its own git worktree. Nothing counts as done
-              until a fresh verifier observes its <b>Done means</b>; the director is messaged when it
-              passes or fails.</p>
-            <div id="team-board" class="team-board"></div>
-            <div id="team-board-more" class="hint team-more" hidden></div>
+        <div id="team-empty" class="tb-empty team-empty" hidden>
+          <b>Nothing delegated yet</b>
+          <span>Ask a director agent for work, or hand out a task yourself.</span>
+          <button class="primary" onclick="teamDelegateOpen()"><svg class="ic sm"><use href="#i-plus"/></svg> Delegate a task</button>
+        </div>
+        <section id="team-pipe" aria-label="Sub-agent pipeline" class="team-pipe">
+          <div id="team-board" class="team-board"></div>
+          <button id="team-board-more" class="secondary" onclick="teamMore('subtasks')" hidden></button>
+        </section>
+        <div id="team-main" class="team-main" hidden>
+          <section id="team-wf" class="team-wf" aria-label="Workflows" hidden>
+            <h3>Workflows</h3>
+            <div id="team-wf-defs" class="wf-defs"></div>
+            <div class="wf-sub wf-runs-head">Runs
+              <select id="wf-filter" class="mini" onchange="teamLoad()" title="Which ended runs to show; a running one is always shown">
+                <option value="done" selected>Done</option>
+                <option value="all">All</option>
+                <option value="stopped">Stopped</option>
+                <option value="cancelled">Cancelled</option>
+              </select></div>
+            <div id="team-wf-runs" class="wf-runs"></div>
           </section>
 
           <aside class="team-side">
-            <section class="panel">
+            <section id="team-log" class="panel" aria-label="Decision log">
               <h2>Why the director chose this</h2>
-              <div class="hint team-sub">Decision log · newest first</div>
               <ol id="team-decisions" class="tl"></ol>
               <div id="team-dec-more" class="hint team-more" hidden></div>
             </section>
 
-            <section class="panel team-rules">
-              <h2>Team rules</h2>
+            <details id="team-rules" class="panel rule team-rules">
+              <summary><span>Team rules<span id="trs-sum" class="hint"></span></span></summary>
               <details class="rule">
                 <summary><span>Who may message whom<span id="trs-graph" class="hint"></span></span></summary>
                 <div class="page-form">
@@ -1653,7 +1683,7 @@
                   <div class="two">
                     <select id="tg-from" title="Sender"></select>
                     <select id="tg-to" title="Receiver"></select>
-                    <button onclick="teamEdgeAdd()">Add edge</button>
+                    <button class="secondary" onclick="teamEdgeAdd()">Add edge</button>
                   </div>
                   <div class="two">
                     <button class="secondary" onclick="teamEdgeLearn()"
@@ -1670,13 +1700,13 @@
                     change. Nothing is written until you approve it.</div>
                   <div class="two">
                     <select id="tr-target" title="What to improve"></select>
-                    <button onclick="teamReflect()">Reflect</button>
+                    <button class="secondary" onclick="teamReflect()">Reflect</button>
                   </div>
                   <span id="tr-msg" class="hint"></span>
                   <div id="team-proposals" class="team-props"></div>
                 </div>
               </details>
-            </section>
+            </details>
           </aside>
         </div>
       </div>
@@ -1752,8 +1782,9 @@
 
 <div id="drawer-overlay" class="drawer-overlay" onclick="closeDrawer()"></div>
 
-<aside id="drawer" class="drawer">
+<aside id="drawer" class="drawer" tabindex="-1" aria-labelledby="dr-title">
   <div class="drawer-head">
+    <button id="dr-back" class="secondary" onclick="teamDetails(0, 'd')" hidden>Back to details</button>
     <h3 id="dr-title">Run</h3>
     <span id="dr-badge"></span>
     <div class="spacer"></div>

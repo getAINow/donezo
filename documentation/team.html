@@ -87,10 +87,11 @@ and fill in <span class="ui">Report the result to</span>, <span class="ui">Playb
   </tbody>
 </table></div>
 <p>A <em>worktree</em> is a separate copy of your project on its own branch, named <code>orch/&lt;id&gt;</code>. If the
-director's folder is not a git repository, a sub-agent has no worktree and shares that folder; its card says
-<span class="ui">no worktree</span>.</p>
+director's folder is not a git repository, a sub-agent has no worktree and shares that folder; its
+<span class="ui">Details</span> say <span class="ui">no worktree</span>.</p>
 <p>Once a finished sub-agent's branch is merged into another local branch of the same repository, Donezo removes its
 worktree and branch by itself (at startup, after each task ends, and every 10 minutes); its card then says
+<span class="ui">merged</span>, and its Details
 <span class="ui">merged · cleaned up</span>. A worktree with uncommitted files, or a branch that is not merged, is
 left alone; files git ignores (such as <code>.env</code>) do not count as changes and are removed with it. A squash
 merge is not recognised, so use <span class="ui">Discard</span> for those.</p>
@@ -104,14 +105,14 @@ report and verdict stay on the Team tab. Set <code>ORCH_SUBAGENT_TRANSCRIPT_DAYS
 <ul>
   <li><strong>It observes.</strong> It runs the command or drives the flow itself. The builder's report counts as a claim, not as proof.</li>
   <li><strong>It may not edit.</strong> If files change while it runs, its verdict is thrown away.</li>
-  <li><strong>Each verdict is tied to a commit.</strong> A pass reads <span class="ui">Verified</span> at that commit.</li>
+  <li><strong>Each verdict is tied to a commit.</strong> A task's <span class="ui">Details</span> show the <span class="ui">Verified commit</span>.</li>
   <li><strong>Fail goes back.</strong> The findings return to the same sub-agent to fix, then a new verifier checks again.</li>
   <li><strong>A fail raises the effort.</strong> Each sub-agent starts at the effort the director picked (by default
     <code>medium</code> for investigate, <code>high</code> otherwise). Each fail moves it one level up, to
     <code>xhigh</code> at most. The verifier runs at <code>high</code>, or <code>xhigh</code> when it is re-run because
     the last one gave no verdict. If 2 of the last 5 tasks of a playbook needed a step-up, new ones start one level higher.
-    The model never changes. Cards show both, for example <code>Sonnet 5.6 · effort: medium → high</code>;
-    messages to the director show the same line with the model id, <code>claude-sonnet-5-6</code>.</li>
+    The model never changes. Cards show both, for example <code>Sonnet 5.6 · medium → high</code>;
+    messages to the director show them with the model id, <code>claude-sonnet-5-6</code>.</li>
   <li><strong>It stops at a limit.</strong> After 3 failed verifications (<code>ORCH_SUBTASK_MAX_ATTEMPTS</code>) the work is
     marked failed, the director is told, and it shows up on <a href="control.html#home">Home</a>.</li>
 </ul>
@@ -120,32 +121,37 @@ on <a href="settings.html#general"><span class="ui">Desktop notifications</span>
 
 <h2 id="team-tab">The Team tab</h2>
 <figure>
-  <img src="images/team.png" width="1440" height="900" alt="The Team tab. A row of counts sits on top, with a filter and a Delegate a task button. Below are four columns of sub-agent cards, and on the right the decision log and the team rules.">
-  <figcaption>The board on the left, the decision log and team rules on the right.</figcaption>
+  <img src="images/team.png" width="1440" height="900" alt="The Team tab. A short top row holds a filter and a Delegate a task button. Below it are four columns of sub-agent cards: Building, Verifying, Passed and Failed. The workflows and the decision log start under the columns.">
+  <figcaption>The sub-agents first; workflows, the decision log and the team rules below them.</figcaption>
 </figure>
-<p>The row on top counts what is working and verifying now, plus what passed, failed, and was sent back to fix in the
+<p>The columns come first, each with its count. The row on top says how many tasks were sent back to fix in the
 last 24 hours. The filter switches between <span class="ui">Active and recent</span>, <span class="ui">All</span> and
 <span class="ui">Failed</span>. With two or more directors, another filter appears (<span class="ui">All directors</span>).
-Scrolling loads more, 10 at a time.</p>
+The tab loads 10 tasks at a time; <span class="ui">Show older tasks</span> under the columns loads more. Before anything has been
+delegated, the tab says <span class="ui">Nothing delegated yet</span> and offers <span class="ui">Delegate a task</span>.</p>
 <div class="table-wrap"><table>
   <thead><tr><th>Column</th><th>Meaning</th></tr></thead>
   <tbody>
-    <tr><td><span class="ui">Building</span></td><td>Waiting to start, working, or fixing after a failed check.</td></tr>
+    <tr><td><span class="ui">Building</span></td><td>Waiting to start (<span class="ui">Queued</span>), working, or fixing after a failed check.</td></tr>
     <tr><td><span class="ui">Verifying</span></td><td>A verifier is checking. The card shows the <span class="ui">Done means</span>.</td></tr>
-    <tr><td><span class="ui">Passed</span></td><td>Verified. The card shows the commit and that the director was told.</td></tr>
+    <tr><td><span class="ui">Passed</span></td><td>Verified, and the director was told. The card says <span class="ui">merged</span> once its branch is merged.</td></tr>
     <tr><td><span class="ui">Failed</span></td><td>Out of attempts or stopped, with what the verifier found. Cancelled work is listed here too, under the <span class="ui">All</span> filter.</td></tr>
   </tbody>
 </table></div>
-<p>Buttons on a card depend on its stage:</p>
+<p>A card shows the playbook, the title, what is happening now, the model and effort, the attempt and the time. Its
+buttons depend on its stage:</p>
 <ul>
   <li><span class="ui">Cancel</span>: stops work in progress. A running step is killed and the director is told.</li>
   <li><span class="ui">Diff</span>: the branch's changes.</li>
-  <li><span class="ui">Details</span>: the brief, the Done means, the verdict and the builder's report, plus
-    <span class="ui">Builder run</span>, <span class="ui">Verifier run</span> and, when it applies,
+  <li><span class="ui">Details</span>: opens a panel on the right with everything else about the task: its branch,
+    <span class="ui">Verified commit</span>, sessions, runs, tokens and folder, then the brief, the Done means, the
+    verifier's result and the builder's report. Its buttons are <span class="ui">Builder run</span>,
+    <span class="ui">Verifier run</span>, <span class="ui">Diff</span> and, when it applies,
     <span class="ui">Copy merge</span> (copies the merge command) and <span class="ui">Discard</span>
-    (removes the worktree and deletes the branch; commits that were not merged are lost).</li>
+    (removes the worktree and deletes the branch; commits that were not merged are lost).
+    <span class="ui">Back to details</span> returns from a run or a diff; Escape closes the panel.</li>
 </ul>
-<p>The director's own panel on the Agents tab shows the same cards for its team.
+<p>The director's own panel on the Agents tab shows the same cards for its team.</p>
 
 <h2 id="workflows">Workflows</h2>
 <p>A workflow is an ordered list of roles. Each role has one job, its own instructions and a list of tools for its sub-agents.
@@ -177,18 +183,18 @@ the one who approves it. Your director creates a workflow when you ask for one. 
     reviews.</li>
 </ul>
 <p>Saved workflows appear on the Team tab as soon as the director creates them. The <span class="ui">Workflows</span>
-section lists each one under <span class="ui">Defined</span> with its purpose and director. Its roles are numbered in
-order, each with its job and the tools its sub-agents get. A role with no extra tools says it has only the basics. Open
+section, under the sub-agent columns, lists each one on one line: its status, name and purpose. Click the line to see its
+director and its roles, numbered in order, each with its job and the tools its sub-agents get. A role with no extra tools says it has only the basics. Open
 <span class="ui">Playbook</span> on a role to read its instructions. A workflow with a run in progress is marked
-running. You cannot edit or run a workflow from here.</p>
-<p>When there is at least one run, the section also shows, above the sub-agent
-board, every running run plus the ended runs of the status chosen in the <span class="ui">Runs</span> filter
+running, any other idle. You cannot edit or run a workflow from here.</p>
+<p>Below them, the section shows every running run plus the ended runs of the status chosen in the <span class="ui">Runs</span> filter
 (<span class="ui">Done</span> by default, or <span class="ui">All</span>, <span class="ui">Stopped</span>,
-<span class="ui">Cancelled</span>; the ten latest of it). A running run is always shown first. When no run has the chosen
-status, the list says so. Each run shows its name, its job, its status and its director.
-The steps are listed in order, and the current one is highlighted. A step that has a report opens to show it. A step that has started has a <span class="ui">Run</span> button that
+<span class="ui">Cancelled</span>; the ten latest of it). A running run is always shown first. When there is no run to show, the
+list says so. Each run shows its name, its job, its status and its director.
+The steps are listed in order, and the current one is highlighted; an ended run keeps its steps folded. A step that has a report opens to show it. A step that has started has a <span class="ui">Run</span> button that
 opens the run drawer with that role's latest run: live while it works, the finished transcript after it ended. A stopped
-run shows why it stopped. A sub-agent card that a role delegated shows the role's name where other cards show the director.</p>
+run shows why it stopped. For a sub-agent that a role delegated, <span class="ui">Details</span> show the role's name under
+<span class="ui">Reports to</span>, where others show the director.</p>
 <p><span class="ui">Stop</span> on a running run asks for confirmation, then kills the running role and ends the run.
 The director is told once, and does not need to answer.</p>
 <p>One limit to know: roles run in order because work a tool does outside the project folder, such as a message sent or
@@ -274,9 +280,10 @@ a skill was saved are not shown the list; ask one to look at the library if you 
 <h2 id="decisions">Decision log</h2>
 <p><span class="ui">Why the director chose this</span> is a list, newest first, of the decisions the director and
 sub-agents recorded: what they chose, why, and sometimes <span class="ui">Evidence</span> you can expand. Decisions about one
-sub-agent show its task id. Read it when you want to know why the work was split a certain way, or why a failure was dropped.</p>
+sub-agent show its task id. Point at the time to see the full date. Read it when you want to know why the work was split a certain way, or why a failure was dropped.</p>
 
 <h2 id="rules">Team rules</h2>
+<p><span class="ui">Team rules</span> is one line under the decision log. Click it to open:</p>
 <ul>
   <li><span class="ui">Who may message whom</span>: <span class="ui">Open — edges are documentation</span> lets any agent
     signal any other. <span class="ui">Enforced — only these edges may signal</span> allows only the sender and receiver
@@ -285,21 +292,21 @@ sub-agent show its task id. Read it when you want to know why the work was split
   <li><span class="ui">Sub-agents and verifiers</span>: whatever model the director uses, a sub-agent runs
     Sonnet 5.6 or Opus 5.6 and a verifier always runs Opus 5.6. The director picks the sub-agent's model
     (<code>sonnet</code> or <code>opus</code>); if it
-    does not, low or medium effort gets Sonnet 5.6 and high or xhigh gets Opus 5.6. Each sub-agent shows its model next
+    does not, low or medium effort gets Sonnet 5.6 and high or xhigh gets Opus 5.6. Each card shows the model next
     to its effort. The line also shows the <em>learned start</em>: the effort each playbook starts at right now.</li>
 </ul>
 
 <h2 id="reflect">Reflect</h2>
 <p><span class="ui">Reflect</span> turns past failures into a better playbook. Nothing is written until you approve it.</p>
 <ol>
-  <li>Open <span class="ui">Improve playbooks</span> under <span class="ui">Team rules</span>.</li>
+  <li>Open <span class="ui">Improve playbooks</span> in <span class="ui">Team rules</span>.</li>
   <li>Choose what to improve: a director's own role SKILL, or a playbook for this repository.</li>
   <li>Press <span class="ui">Reflect</span>. A read-only agent reads failed runs and verifier findings, then proposes a change.
     If nothing has gone wrong for that playbook yet, the app says so and nothing runs.</li>
   <li>Read the reasoning and the diff, then press <span class="ui">Approve and write</span> or <span class="ui">Reject</span>.</li>
 </ol>
 <figure>
-  <img src="images/reflect.png" width="1440" height="900" alt="The Team rules panel with Improve playbooks open. A pending proposal for the bugfix playbook shows its reasoning, a diff adding one line, and Approve and write and Reject buttons.">
+  <img src="images/reflect.png" width="1440" height="900" alt="Team rules with Improve playbooks open. A pending proposal for the feature playbook shows its reasoning, a diff that adds one step, and Approve and write and Reject buttons.">
   <figcaption>A proposal waiting for you. An approved playbook change is saved in that repository under <code>.orch/playbooks/</code>.</figcaption>
 </figure>
 </main>
