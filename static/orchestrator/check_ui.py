@@ -454,8 +454,8 @@ for gone in ('id="bd-add"', 'id="bd-title"', "boardAdd", '"proposed"', "boardDec
 if ('const BD_COLS = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"], ["dropped", "Dropped"]];'
         not in JS):
     gaps.add("BD_COLS must be exactly To do, In progress, Done, Dropped")
-if "Directors add cards" not in JS[JS.index("function boardRender("):]:
-    gaps.add("the empty board must say that directors add cards")
+if "Agents add cards with <code>board_add</code>" not in HTML:
+    gaps.add("the empty board must say that agents add cards")
 if 'id="bd-msg"' not in HTML:
     gaps.add("#bd-msg must stay: boardDo shows errors there when no card dialog is open")
 if "if (boardVisible()) boardLoad()" not in JS:
@@ -464,7 +464,7 @@ check("the Board tab is wired: picker, four columns, no add form, no proposals",
       "the tab opens empty, a column is missing, or a removed feature is back")
 
 # 23b · Board của một director: picker chọn board (không có "All agents"; mặc định board nhiều card mở nhất),
-# card ghi ai giữ (người · agent) và ai viết nó nếu là người khác.
+# card ghi ai giữ (người · agent); ai viết nó thì nằm trong hộp thoại.
 gaps = set()
 load = JS[JS.index("async function boardLoad("):JS.index("function shareRender(")]
 render = JS[JS.index("function boardRender("):JS.index("function bdDraw(")]
@@ -473,17 +473,18 @@ if ("score(s) > score(b)" not in load or 'api("/api/board" + bdQ({ owner_id: bdO
     gaps.add("boardLoad must pick the board with most open cards and load that board's cards and share settings")
 if "All agents" in JS or "All agents" in HTML or '$("bd-agent").innerHTML = agents.map(' not in render:
     gaps.add("the picker lists the directors' boards only: no All agents")
-who = JS[JS.index("function bdWho("):JS.index("function bdCard(")]
-if ('[c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ")' not in who or "c.created_by" not in who
-        or "bdWho(c)" not in JS[JS.index("function bdCard("):JS.index("function bdDialog(")]):
-    gaps.add("a card must show its holder (person · agent) in progress, else who wrote it if someone else")
+who = "".join(re.findall(r"\nconst bdWho = [^;]*;", JS))
+face = JS[JS.index("function bdCard("):JS.index("function bdDialog(")]
+if ('c.status === "in_progress" ? [c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ")' not in who
+        or "Held by ${esc(who)}" not in face or "created_by" in who + face):
+    gaps.add("an in-progress card must say Held by person · agent; who wrote it belongs in the dialog only")
 sh = JS[JS.index("async function boardSync("):JS.index("window.boardSync = boardSync")]
 if ("Share ${who ? who.name" not in sh or sh.count("owner_id: bdOwner") != 2 or 'id="sh-title-t"' not in HTML):
     gaps.add("Share and Sync must act on the picked director's board, and the dialog must name it")
 check("the Board tab shows one director's board; Share and Sync act on it; cards say who holds them", gaps,
       "the board mixes directors, or Share/Sync act on another board, or a held card does not say who holds it")
 
-# 23c · Share: board đi qua git remote. Tên + link có nhãn, Sync tắt khi chưa có link, kết quả hiện ra.
+# 23c · Share: board đi qua git remote. Tên + link có nhãn, Sync ẩn khi chưa có link, kết quả hiện ra.
 gaps = set()
 m = HTML[HTML.index('<div id="sh-modal"'):HTML.index("</form>", HTML.index('<div id="sh-modal"'))]
 for need in ('class="modal-overlay" hidden', 'role="dialog" aria-modal="true" aria-labelledby="sh-title"',
@@ -498,30 +499,33 @@ for need in ('id="bd-share"', 'onclick="shareOpen()"', 'id="bd-sync"', 'onclick=
     if need not in head:
         gaps.add(f"the Board tab head needs {need}")
 sr = JS[JS.index("function shareRender("):JS.index("async function boardSync(")]
-for need in ('$("bd-sync").disabled = !has || bdSyncing', "Syncing…", "received,", "sent", "Sync failed: ${l.error}"):
+for need in ('$("bd-sync").hidden = !has;', '$("bd-sync").disabled = bdSyncing', "Syncing…", "received,", "sent", "Sync failed: ${l.error}"):
     if need not in sr:
         gaps.add(f"shareRender must show {need}")
 if '!$("sh-modal").hidden) shareClose()' not in JS:
     gaps.add("Escape must close the Share dialog")
 if "share" not in JS[JS.index("async function boardLoad("):JS.index("function shareRender(")]:
     gaps.add("boardLoad must load the share settings with the cards")
-if "c.created_by" not in JS[JS.index("function bdWho("):JS.index("function bdCard(")]:
-    gaps.add("a card no local agent holds must show who wrote it (created_by)")
+if "c.created_by" not in JS[JS.index("function bdDialog("):JS.index("function boardRender(")]:
+    gaps.add("the card dialog must say who wrote the card (created_by)")
+if "#bd-sync[hidden] { display: none; }" not in HTML:
+    gaps.add("#bd-sync needs its own [hidden] rule: .team-head > button sets display")
 check("the Board tab can be shared: name, remote link, Sync with progress and its result", gaps,
       "the Share dialog or the Sync button is missing or not wired")
 
-# 24b · Card trong cột chỉ có số + tiêu đề (card dài làm cột không đọc lướt được); bấm mở #bd-modal giữ mọi nút.
+# 24b · Card trong cột chỉ có số, tiêu đề, ai giữ, khâu đang làm (card dài làm cột không đọc lướt được); bấm mở
+# #bd-modal giữ mọi nút.
 gaps = set()
 card = JS[JS.index("function bdCard("):JS.index("function bdDialog(")]
 cards = JS[JS.index("function bdDialog("):JS.index("function boardRender(")]
 if '#${c.id}' not in card or "esc(c.title)" not in card or 'onclick="boardOpen(${c.id})"' not in card:
     gaps.add("the compact card must show #<id> and the title and open the dialog on click")
-if not card.lstrip().split("\n", 1)[1].lstrip().startswith("return `<button") or 'aria-label="Card #${c.id}' not in card:
+if "return `<button" not in card or 'aria-label="Card #${c.id}' not in card:
     gaps.add("the compact card must be a button whose name has the number and title")
 for bad in ("c.body", "c.note", "<select", "boardEditOpen", "boardDelete", "boardMove"):
     if bad in card:
-        gaps.add(f"the compact card must not hold {bad}: it shows only the number and title")
-for need in ("#${c.id}", "esc(c.body)", "esc(c.note)", "boardMove(${c.id}", "boardEditOpen(${c.id})",
+        gaps.add(f"the compact card must not hold {bad}: it belongs in the dialog")
+for need in ("#${c.id}", "esc(c.body)", "c.note", "esc(note)", "boardMove(${c.id}", "boardEditOpen(${c.id})",
              "boardDelete(${c.id})"):
     if need not in cards:
         gaps.add(f"the card dialog must hold {need}")
@@ -529,15 +533,77 @@ m = HTML[HTML.index('<div id="bd-modal"'):HTML.index("</div>", HTML.index('id="b
 if ('class="modal-overlay" hidden' not in m or 'role="dialog" aria-modal="true" aria-labelledby="bd-m-title"' not in m
         or "event.target === this && !bdEdit) boardClose()" not in m):
     gaps.add("#bd-modal must use the modal-overlay dialog pattern; an overlay click closes it only when no form is open")
-if ("if (cols !== bdColsHtml)" not in JS or "if (!force && html === bdMHtml) return;" not in JS
+if ("if (cols === bdColsHtml) return;" not in JS or "if (!force && html === bdMHtml) return;" not in JS
         or "nb.scrollTop = top" not in JS):
     gaps.add("a refresh that changes no card must not rewrite #bd-cols or #bd-m, and a redraw keeps the body scroll")
 if '!$("bd-modal").hidden) boardClose()' not in JS:
     gaps.add("Escape must close the card dialog")
 if "if (!force && bdEdit) return;" not in JS:
     gaps.add("a live refresh must not redraw the dialog while the user types in it")
-check("Board cards show number and title; the card dialog holds the body and every action", gaps,
+check("Board cards stay short; the card dialog holds the body and every action", gaps,
       "the columns are long again, or a card cannot be read or acted on")
+
+# 24c · Nhìn lướt Board: card có sub-agent đang làm thì hiện khâu trên mặt, không lộ id st_…; hộp thoại nói mỗi thứ
+# một lần. Chạy bdCard / bdDialog thật bằng node trên vài card mẫu.
+def js_fn(name):
+    m = re.search(r"\nfunction " + name + r"\(.*?\n}\n", JS, re.S)
+    return m.group(0) if m else ""
+
+
+gaps = set()
+js = """const esc = (s) => String(s ?? ""), ic = () => "", badge = (t) => `<b>${t}</b>`; let bdEdit = 0, SHARE = { name: "Robin" };
+""" + "\n".join(re.findall(r"\nconst (?:ST_ACTIVE|ST_STAGES|ST_BADGE|BD_COLS|BD_WORK|bdWho) = [^;]*;", JS)) \
+    + "".join(js_fn(n) for n in ("stStages", "stProg", "bdWork", "bdCard", "bdDialog")) + """
+const c = (o) => ({ id: 6, title: "TITLE", body: "B", status: "in_progress", source: "user", created_by: "Robin", claimed_by: "Robin",
+  claimed_agent: "planner", subtask_id: "st_1a2b", task_status: "running", note: "st_1a2b is working on it", ...o });
+const free = { subtask_id: "", task_status: "", note: "" }, out = { run: bdCard(c()), plain: bdCard(c(free)),
+  todo: bdCard(c({ ...free, status: "todo", created_by: "Kim" })), view: bdDialog(c()),
+  failed: bdDialog(c({ status: "todo", task_status: "failed", note: "st_1a2b failed: no tests" })) };
+bdEdit = 6; out.edit = bdDialog(c()); console.log(JSON.stringify(out));"""
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20, env={**os.environ})
+    if r.returncode:
+        gaps.add("bdCard / bdDialog do not run on sample cards: " + next((x for x in r.stderr.splitlines() if "Error" in x), "?"))
+    else:
+        out = json.loads(r.stdout)
+        if 'class="st-prog"' not in out["run"] or "Building" not in out["run"] or "st_1a2b" in out["run"]:
+            gaps.add("a card with a running sub-task needs the progress bar and a state word, and no st_ id")
+        if "st-prog" in out["plain"] or "Held by Robin · planner" not in out["plain"]:
+            gaps.add("a held card without a sub-task shows Held by, and no progress bar")
+        if "bd-who" in out["todo"] or "Kim" in out["todo"]:
+            gaps.add("a card nobody holds has no name line")
+        for k in ("view", "edit"):
+            if out[k].count("TITLE") != 1 or out[k].count("st_1a2b") > 1:
+                gaps.add(f"the dialog ({k}) must say the title once and the sub-task id at most once")
+        if "Robin · planner holds it · a sub-agent is building it now" not in out["view"]:
+            gaps.add("the dialog's status line must say in words who holds the card and what the sub-agent does")
+        if '<label for="bd-m-move">Move to</label>' not in out["view"] or ">Edit</button>" not in out["view"] \
+                or ">Delete</button>" not in out["view"]:
+            gaps.add("the dialog needs a visible Move to label, and Edit and Delete as words")
+        if "Sub-agent task failed: no tests" not in out["failed"]:
+            gaps.add("the dialog must keep the reason a sub-task failed")
+except FileNotFoundError:
+    pass   # no node: the other checks still run
+if 'data-card="${c.id}"' not in card or '$(`bd-c-${id}`) || $("bd-fold")' not in js_fn("boardClose"):
+    gaps.add("closing the dialog must put focus back on the card, or on the folded Dropped rail")
+check("a Board card shows its sub-agent's progress; the dialog says each thing once", gaps, "bdCard, bdWork, bdDialog")
+
+gaps = set()
+cols = js_fn("bdCols")
+if "#bd-cols.folded { grid-template-columns: repeat(3, minmax(0, 1fr)) 44px; }" not in HTML \
+        or 'classList.toggle("folded", !bdShowDropped)' not in cols or 'class="bd-rail"' not in cols:
+    gaps.add("a folded Dropped column must be a 44px rail, not a quarter of the board")
+if 'aria-expanded="false"' not in cols or 'aria-expanded="true"' not in cols:
+    gaps.add("the rail and the Hide button must say whether Dropped is open (aria-expanded)")
+if not re.search(r"\.bd-list \{[^}]*overflow-y: auto", HTML) or "e.scrollTop = tops[i]" not in cols:
+    gaps.add("each column must scroll on its own (.bd-list) and keep its place over a refresh")
+if ".team-board[hidden] { display: none; }" not in HTML or "Nothing here" in cols + js_fn("boardRender"):
+    gaps.add("an empty board must hide #bd-cols and show no Nothing here boxes")
+if '$("bd-head").hidden = !agents.length' not in js_fn("boardRender") or HTML.count('id="bd-empty"') != 1:
+    gaps.add("a workspace without agents shows one empty state and no empty picker")
+if "slideMoved(" not in js_fn("boardRender") or "#tab-board, #bd-modal) *" not in HTML:
+    gaps.add("a card slides to its new column, and all Board motion stops under prefers-reduced-motion")
+check("Board layout: Dropped rail, columns that scroll, one empty state", gaps, "bdCols, boardRender, .bd-rail, .bd-list")
 # Luật một-người-ghi ở SERVER (_WRITERS). Khoá cũ của trình duyệt đóng WS terminal giữa lượt người
 # dùng đang gõ khi thấy signal/run, và khoá tới khi bấm 🔄 — chỉ chạy khi card đang hiện trên màn hình.
 gaps = set()
@@ -646,7 +712,7 @@ if "teamDetails(" not in card or "<details" in card:
 js = """const esc = (s) => String(s ?? ""), modelLabel = (m) => m, badge = (t) => t, EV_ICON = {}, ST_BADGE = {};
 const fmtAge = () => "41 m", secsSince = () => 1;
 """ + "\n".join(re.findall(r"\nconst (?:ST_ACTIVE|ST_STAGES|stAttempt|stBtn|stCanDiff|stWas|stLines) = [^;]*;", JS)) \
-    + fn("stStages") + fn("stModel") + card + fn("diffHtml") + """
+    + fn("stStages") + fn("stProg") + fn("stModel") + card + fn("diffHtml") + """
 const s = (o) => ({ id: "st_1", kind: "subagent", playbook: "feature", title: "T", brief: "B", done_when: "D", attempts: 1, max_attempts: 3,
   model: "Opus", effort_line: "effort: medium → high (stepped up 1 level after a verifier FAIL)", branch: "orch/st_1", worktree: "/w/st_1",
   created_at: "x", ended_at: "x", verdict: { verdict: "PASS", sha: "abcdef123456" }, ...o });
@@ -687,7 +753,8 @@ if '(drSt || teamVisible())) closeDrawer()' not in JS or ".st-details`" not in f
     gaps.add("Escape must close the drawer and focus must return to the card's Details button")
 if '"d" ? drSt' not in JS:
     gaps.add("drawer buttons must act on the task it shows, never on a list position that a refresh can shift")
-if "prefers-reduced-motion" not in fn("teamBoardMove") or "::view-transition-group(*)" not in HTML:
+if "prefers-reduced-motion" not in fn("slideMoved") or "slideMoved(" not in fn("teamBoardMove") \
+        or "::view-transition-group(*)" not in HTML:
     gaps.add("the column move must stay off under prefers-reduced-motion")
 check("a card's Details open in the right-hand drawer", gaps, "teamDetails, drRender, closeDrawer")
 

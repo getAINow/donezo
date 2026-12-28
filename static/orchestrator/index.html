@@ -675,10 +675,9 @@
   .team-pipe { display: grid; gap: 12px; min-width: 0; }
   .team-pipe > button { justify-self: center; }
   .team-more { min-height: 1px; padding: 8px 15px; text-align: center; }
-  .team-board { display: grid; grid-template-columns: repeat(4, minmax(180px, 1fr)); gap: 12px;
-    overflow-x: auto; padding-bottom: 4px; }
+  .team-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .team-board[hidden] { display: none; }
   /* Cột của Team không hẹp hơn 240px: thiếu chỗ thì hai cột, rồi một, không cuộn ngang. */
-  #team-board { grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: visible; padding: 0; }
   @media (max-width: 1060px) { #team-board { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 20px; } }
   @media (max-width: 560px) { #team-board { grid-template-columns: minmax(0, 1fr); } }
   .tb-empty.team-empty:not([hidden]) { display: grid; justify-items: center; gap: 8px; padding: 40px 16px; }
@@ -842,8 +841,8 @@
   /* Chỉ card đổi cột được chụp (teamRender đặt view-transition-name), phần còn lại của trang đứng yên. */
   :root { view-transition-name: none; }
   @media (prefers-reduced-motion: reduce) {
-    :is(#tab-team, #insp-team, .drawer), :is(#tab-team, #insp-team, .drawer) *,
-    :is(#tab-team, #insp-team, .drawer) *::before, :is(#tab-team, #insp-team, .drawer) *::after {
+    :is(#tab-team, #insp-team, .drawer, #tab-board, #bd-modal), :is(#tab-team, #insp-team, .drawer, #tab-board, #bd-modal) *,
+    :is(#tab-team, #insp-team, .drawer, #tab-board, #bd-modal) *::before, :is(#tab-team, #insp-team, .drawer, #tab-board, #bd-modal) *::after {
       transition: none !important; animation: none !important; }
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   }
@@ -853,25 +852,64 @@
   /* ── Board: backlog của một agent. Cột + card mượn kiểu của bảng Team. ─── */
   #tab-board { flex: 1; min-height: 0; overflow: auto; width: 100%; padding: 20px; }
   #tab-board[hidden] { display: none; }
-  .tb-dot.todo, .tb-dot.dropped { background: var(--gray); } .tb-dot.done { background: var(--green); }
+  /* Cột cao hết trang và tự cuộn, đầu cột đứng yên. */
+  #tab-board > .team-wrap { display: flex; flex-direction: column; height: 100%; }
+  #bd-head > button { font-size: 11.5px; padding: 4px 11px; }
+  #bd-sync[hidden] { display: none; }
+  #bd-cols { flex: 1; min-height: 240px; grid-template-rows: minmax(0, 1fr); }
+  #bd-cols.folded { grid-template-columns: repeat(3, minmax(0, 1fr)) 44px; }
+  #bd-cols .tb-col { min-height: 0; gap: 6px; }
+  #bd-cols .tb-head { height: 24px; flex: none; }
   .tb-head button { margin-left: auto; font-size: 11px; padding: 2px 8px; }
-  .bd-card { text-align: left; color: var(--text); padding: 9px 11px; }
+  /* Lề 4px: chỗ cho viền focus và bóng của card, nếu không vùng cuộn cắt mất. */
+  .bd-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; margin: 0 -4px -4px; padding: 4px;
+    display: flex; flex-direction: column; gap: 10px; }
+  .bd-list > * { flex: none; }
+  .tb-dot.todo { background: var(--muted); } .tb-dot.done { background: var(--green); }
+  .tb-dot.dropped { background: transparent; border: 2px solid var(--gray); }
+  .bd-rail { flex: 1; display: flex; align-items: center; gap: 8px; padding: 10px 0; writing-mode: vertical-rl;
+    background: transparent; color: var(--muted); font-weight: 600; }
+  .bd-rail:hover { color: var(--text); }
+  .bd-rail .ic { transform: rotate(180deg); }
+  .bd-rail .n { font-weight: 450; }
+  @media (max-width: 1060px) { #bd-cols:not(.folded) { flex: none; grid-template: none / repeat(2, minmax(0, 1fr));
+    row-gap: 20px; padding-bottom: 20px; } }
+  @media (max-width: 640px) {
+    #bd-cols:is(.folded, :not(.folded)) { flex: none; grid-template: none / minmax(0, 1fr); row-gap: 20px; padding-bottom: 20px; }
+    .bd-rail { writing-mode: horizontal-tb; padding: 8px 12px; }
+    .bd-rail .ic { transform: rotate(90deg); }
+  }
+  .bd-card { text-align: left; color: var(--text); padding: 9px 11px; transition: none; }
   .bd-card:hover { border-color: var(--border-strong); }
-  .bd-card .bd-who { display: block; margin-top: 4px; }
+  .bd-card .st-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* Mép trái vẽ bằng nền, không bằng box-shadow: box-shadow là viền focus. */
+  .bd-card.s-in_progress { border-color: color-mix(in srgb, var(--blue) 45%, var(--border)); padding-left: 14px;
+    background: linear-gradient(var(--blue), var(--blue)) left / 3px 100% no-repeat var(--card); }
+  .bd-card:is(.s-done, .s-dropped) .st-title { color: var(--muted); font-weight: 500; }
+  .bd-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
+  .bd-who i::before { content: attr(data-i); display: inline-block; width: 18px; margin-right: 6px; border-radius: 50%;
+    background: var(--accent-soft); color: var(--accent); font: 600 10px/18px var(--font); text-align: center; }
+  .bd-card .st-top { flex-wrap: wrap; justify-content: space-between; }
   #bd-sync-st { margin-top: 0; overflow-wrap: anywhere; } #bd-sync-st.err { color: var(--red); }
   .bd-num { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; margin-right: 6px; }
   /* Hộp thoại không bao giờ cao quá cửa sổ: thân card dài cuộn bên trong. */
-  .modal.bd-m { width: min(640px, 100%); display: grid; gap: 10px; font-size: 13px; }
+  #bd-modal { animation: bd-fade .14s ease-out; }
+  .modal.bd-m { width: min(640px, 100%); display: grid; gap: 10px; font-size: 13px; animation: bd-in .14s ease-out; }
+  @keyframes bd-fade { from { opacity: 0; } }
+  @keyframes bd-in { from { transform: scale(.97); } }
   .modal.bd-m h3 { align-items: flex-start; overflow-wrap: anywhere; }
   .modal.bd-m h3 .bd-num { flex: none; white-space: nowrap; }
+  .modal.bd-m h3:has(input) { align-items: center; }
+  .modal.bd-m h3 input { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; }
   .bd-m-t { min-width: 0; }
+  .bd-status { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .modal.bd-m .st-acts label { margin: 0; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--muted); }
   .modal.bd-m .st-acts select { width: auto; }
   #bd-m { display: grid; gap: 10px; min-width: 0; }
   #bd-m .bd-body { max-height: min(50vh, 420px); overflow-y: auto; background: var(--bg); border-radius: var(--r-ctl);
     padding: 8px 10px; color: var(--text); }
   #bd-m-msg:empty { display: none; }
   .bd-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
-  .st-card.s-dropped { opacity: .75; }
 
   /* Khung + form dùng chung của các tab dạng trang (Team). */
   .page-form { display: grid; gap: 8px; padding: 12px 15px; }
@@ -1716,17 +1754,21 @@
          Cột do boardRender() dựng. -->
     <div id="tab-board" hidden>
       <div class="team-wrap">
-        <div class="team-head">
+        <div id="bd-head" class="team-head">
           <label for="bd-agent" class="hint">Board of</label>
           <select id="bd-agent" class="mini" onchange="boardPick(this.value)" title="Whose board to show"></select>
           <span id="bd-msg" class="hint"></span>
           <span class="spacer"></span>
           <span id="bd-sync-st" class="hint" role="status" aria-live="polite"></span>
+          <button type="button" id="bd-sync" class="secondary" onclick="boardSync()"
+            title="Send this board's changes to the remote and get everyone else's" hidden>Sync</button>
           <button type="button" id="bd-share" class="secondary" onclick="shareOpen()" aria-haspopup="dialog"
             title="Share this agent's board with other people through a git remote" disabled>Share</button>
-          <button type="button" id="bd-sync" class="secondary" onclick="boardSync()" disabled>Sync</button>
         </div>
-        <div id="bd-empty" class="tb-empty" hidden></div>
+        <div id="bd-empty" class="tb-empty team-empty" hidden>
+          <b id="bd-empty-t"></b>
+          <span>Agents add cards with <code>board_add</code> when you ask them to plan work.</span>
+        </div>
         <div id="bd-cols" class="team-board"></div>
       </div>
     </div>
@@ -1916,7 +1958,7 @@
   </form>
 </div>
 
-<!-- Card của Board: cột chỉ có số + tiêu đề, mọi thứ còn lại ở đây. Bấm nền đóng: chữ đang gõ là của chính card. -->
+<!-- Card của Board: chi tiết và mọi nút ở đây. Bấm nền đóng: chữ đang gõ là của chính card. -->
 <div id="bd-modal" class="modal-overlay" hidden onclick="if (event.target === this && !bdEdit) boardClose()">
   <div class="modal form-card na bd-m" role="dialog" aria-modal="true" aria-labelledby="bd-m-title">
     <div id="bd-m"></div>

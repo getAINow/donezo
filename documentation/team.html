@@ -203,23 +203,28 @@ a file written elsewhere, cannot be undone. Stopping a run does not undo them.</
 <h2 id="board">The Board tab</h2>
 <p>Each director has its own board: its backlog (sub-agents have none). The <span class="ui">Board of</span> list at
 the top picks whose board to show; it opens on the one with the most open cards. Cards sit in four columns: <span class="ui">To do</span>,
-<span class="ui">In progress</span>, <span class="ui">Done</span> and <span class="ui">Dropped</span> (folded until you
-click <span class="ui">Show</span>).</p>
-<p>A card in a column shows only its number and title, so the columns stay easy to scan. The number, such as
-<code>#12</code>, is the one you and the agents use to name a card (<code>card_id</code> in the board tools).
-Click a card, or focus it and press Enter, to open it: the window shows who added it, the full details, the note
-and every action. <span class="ui">Close</span>, Escape or a click outside closes it. While it is open
+<span class="ui">In progress</span>, <span class="ui">Done</span> and <span class="ui">Dropped</span> (a narrow strip at
+the right edge until you click it). A long column scrolls by itself.</p>
+<p>A card in a column shows its number and title (at most two lines; point at it for the rest), so the columns stay
+easy to scan. The number, such as <code>#12</code>, is the one you and the agents use to name a card
+(<code>card_id</code> in the board tools). A card in In progress has a coloured left edge and says who holds it. While
+a sub-agent works on a card, the card also shows the progress bar from the Team tab and a word:
+<span class="ui">Queued</span>, <span class="ui">Building</span>, <span class="ui">Being checked</span> or
+<span class="ui">Fixing</span>. <span class="ui">Passed</span> on a card still in In progress means the work waits to
+be merged; <span class="ui">Failed</span> on a card in To do means the sub-agent did not finish it.</p>
+<p>Click a card, or focus it and press Enter, to open it: the window shows who holds it, what the sub-agent is doing,
+who added it, the full details, the last automatic note and every action. <span class="ui">Close</span>, Escape or a click outside closes it. While it is open
 it follows changes an agent makes to the card.</p>
 <ul>
   <li>Directors add cards (<code>board_add</code>), for work you asked for that they will not start now. To put work
     on the board, ask an agent. A director reads, changes and starts only the cards on its own board. The open card
     says who added it.</li>
-  <li>A card in In progress is held: the card shows the person and agent holding it. The director may change or
+  <li>A card in In progress is held: it says <span class="ui">Held by</span> and the person and agent. The director may change or
     start it only while it holds the card itself; a card someone else took on another computer waits until it
     leaves In progress. You can always edit or move any card; moving it back to To do frees it.</li>
-  <li>In the open card, the list moves it to another column. The pencil edits the title and details, the bin
-    deletes the card.</li>
-  <li>When the director delegates a card, it shows the sub-agent's task id and status and moves by itself: to
+  <li>In the open card, <span class="ui">Move to</span> puts it in another column, <span class="ui">Edit</span> changes
+    the title and details, and <span class="ui">Delete</span> removes the card.</li>
+  <li>When the director delegates a card, it shows the sub-agent's progress and moves by itself: to
     In progress when work starts, back to To do (with a note why) when it fails, is cancelled or its work is discarded,
     and to Done when it passes, or for code changes once the branch is merged. A card you moved to Done or Dropped
     stays there.</li>
@@ -236,16 +241,16 @@ board is sent to it. Other directors' boards are not.</p>
   <li>On the Board tab, pick the director's board, click <span class="ui">Share</span>, check
     <span class="ui">Your name</span>, paste the link into <span class="ui">Git remote link</span> and click
     <span class="ui">Save</span>.</li>
-  <li>Click <span class="ui">Sync</span>. The line next to it says how many cards were received and sent, or why
-    it failed. Sync stays off for a board with no link.</li>
+  <li>Click <span class="ui">Sync</span>, which appears once the link is saved. The line next to it says how many cards
+    were received and sent, or why it failed.</li>
   <li>Each other person links one of their own directors, with any name, to the same repository; its cards then
     arrive on that director's board.</li>
 </ol>
 <p>Git on your computer must already have access to the repository (for example, you can clone it); Donezo stores
 no password, and refuses a link that contains one. Sync is manual: click it to see the others' changes, and
 directors call <code>board_sync</code> to sync their own board before picking work and after finishing a card.
-When two people change the same card, the newest change wins everywhere; a deleted card stays deleted. Cards from
-other people show who wrote them, and a card someone else holds in In progress cannot be changed by your agents.
+When two people change the same card, the newest change wins everywhere; a deleted card stays deleted. An open
+card shows who wrote it, and a card someone else holds in In progress cannot be changed by your agents.
 One repository can be linked to only one board on a computer. Files in the repository that are not valid cards,
 and cards already on another board here, are skipped and counted. Each board's files are kept in its own folder
 under a <code>board</code> folder in the workspace's folder (for the default workspace, next to Donezo's
