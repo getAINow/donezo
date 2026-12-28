@@ -45,7 +45,7 @@ for d in ("tmux", "claude-config", "work"):
 BIN = TMP / ("fake_claude.cmd" if NT else "fake_claude")
 AGY = TMP / ("fake_agy.cmd" if NT else "fake_agy")      # same script; its own path so it is not CLAUDE_BIN
 ENV = {"HOME": str(TMP), "USERPROFILE": str(TMP), "ORCH_PORT": str(PORT), "ORCH_HOST": "127.0.0.1",
-       "ORCH_DB": "check_single_writer", "ORCH_DRY_RUN": "0", "ORCH_POLL_INTERVAL": "1",
+       "ORCH_DB": "check_single_writer", "ORCH_DRY_RUN": "0", "ORCH_POLL_INTERVAL": "1", "ORCH_MAX_CONCURRENT": "3",
        "ORCH_TYPING_QUIET": "1.5", "ORCH_WORKSPACES_ROOT": str(TMP / "ws"),
        "TMUX_TMPDIR": str(TMP / "tmux"), "CLAUDE_CONFIG_DIR": str(TMP / "claude-config"),
        "CLAUDE_BIN": str(BIN), "ORCH_AGY_BIN": str(AGY), "ORCH_AGY_HOME": str(TMP / "agy"),
@@ -76,10 +76,19 @@ def secs(text):
     return float(m.group(1)) if m else 0.3
 
 
+def work(text):
+    """hold=<name>: a run that lasts until the check creates that file."""
+    m = re.search(r"hold=([\w-]+)", text)
+    end = time.time() + 180
+    while m and time.time() < end and not os.path.exists(os.path.join(os.path.dirname(LOG), m.group(1))):
+        time.sleep(0.05)
+    time.sleep(secs(text))
+
+
 if "-p" in args:                                   # background run, stream-json like claude -p
     prompt = sys.stdin.read()
     log(who="run", ev="start", prompt=prompt)
-    time.sleep(secs(prompt))
+    work(prompt)
     log(who="run", ev="end")
     for ev in ({"type": "system", "subtype": "init", "model": "fake", "tools": [], "session_id": sid},
                {"type": "assistant", "message": {"content": [{"type": "text", "text": "bg reply"}]}},
@@ -91,7 +100,7 @@ if "-p" in args:                                   # background run, stream-json
 if any(a.startswith("--prompt=") for a in args):   # background run of agy (stream of NDJSON events)
     prompt = next(a for a in args if a.startswith("--prompt="))[9:]
     log(who="run", ev="start", prompt=prompt)
-    time.sleep(secs(prompt))
+    work(prompt)
     log(who="run", ev="end")
     print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "agy reply"}}), flush=True)
     sys.exit(0)
@@ -258,12 +267,16 @@ CARDS = ["sw-one", "sw-two", "sw-three", "sw-five", "sw-six", "sw-seven", "sw-ag
          "sw-esc", "sw-ahead", "sw-after-ask", "sw-after-perm",
          "sw-voice-space", "sw-voice-meta", "sw-typeahead",
          "sw-queued", "sw-fork", "sw-fork-x", "sw-fork-y", "sw-old", "sw-closed", "sw-closed-twice",
-         "sw-closed-done"]
+         "sw-closed-done", "sw-hold-1", "sw-hold-2", "sw-hold-3", "sw-slot-term", "sw-slot-none", "sw-slot-late",
+         "sw-slot-agy", "sw-slot-cap"]
+CAP_WS = so.create_workspace("capped", max_runs_per_day=1)["id"]
 for c in CARDS:
-    so.register_session(c, c, cwd=str(TMP / "work"), model="agy" if c == "sw-agy" else "",
-                        workspace_id=WS)
+    so.register_session(c, c, cwd=str(TMP / "work"), model="agy" if c.endswith("-agy") else "",
+                        workspace_id=CAP_WS if c == "sw-slot-cap" else WS)
+so.record_run("sw-slot-cap", 0, "today's only run", {}, "ok", 0, so._now(), so._now(), CAP_WS)
 so.AGY_CONVERSATIONS_DIR.mkdir(parents=True)
-(so.AGY_CONVERSATIONS_DIR / "sw-agy.db").touch()    # agy has this conversation → the terminal resumes it
+for c in ("sw-agy", "sw-slot-agy"):
+    (so.AGY_CONVERSATIONS_DIR / f"{c}.db").touch()  # agy has this conversation → the terminal resumes it
 
 results = {}   # case → list of failures
 
@@ -293,9 +306,9 @@ async def until(pred, timeout=20.0):
 BASE = f"http://127.0.0.1:{PORT}"
 
 
-def send(card, message):
+def send(card, message, ws=WS):
     r = httpx.post(BASE + "/api/signals", json={"to_role": card, "message": message,
-                                                 "from_role": "human", "workspace_id": WS})
+                                                 "from_role": "human", "workspace_id": ws})
     r.raise_for_status()
     return r.json()["id"]
 
@@ -745,6 +758,85 @@ async def main():
          finished(s) and len(events(session="sw-closed-done", who="term", ev="start")) == 1
          and not events(session="sw-closed-done", who="run") and len(events(who="after_run", signal=s)) == 1,
          (sig_status(s), events(session="sw-closed-done")))
+
+    # 19 · every run slot held by other cards' long runs: an open terminal still gets its signals,
+    #      everything that would START a run keeps waiting for a slot
+    holds = ["sw-hold-1", "sw-hold-2", "sw-hold-3"]
+    cards = ("sw-slot-term", "sw-slot-agy", "sw-slot-cap")
+    term, agy, cap = [await Term().open(c) for c in cards]
+    await until(lambda: all(events(session=c, ev="ready") for c in cards))
+    held_sigs = [send(c, f"long job hold=go-{c}") for c in holds]
+    await until(lambda: all(events(session=c, who="run", ev="start") for c in holds))
+
+    def holding():
+        return all(events(session=c, who="run", ev="start") and not events(session=c, who="run", ev="end")
+                   for c in holds)
+
+    def runs_of(card):
+        return events(session=card, who="run", ev="start")
+
+    def typed(card, text):
+        return [e for e in events(session=card, who="term", ev="start") if text in e["prompt"]]
+
+    case(19, "three background runs hold the three slots", holding(), [len(runs_of(c)) for c in holds])
+    s_none, s_agy, s_late = (send(c, f"{c} job") for c in ("sw-slot-none", "sw-slot-agy", "sw-slot-late"))
+    s_cap = send("sw-slot-cap", "over the cap", CAP_WS)
+    t0 = time.monotonic()
+    s_a, s_b = send("sw-slot-term", "work=1 slot first"), send("sw-slot-term", "slot second")
+    await until(lambda: finished(s_a) and finished(s_b), 15)
+    case(19, "(1) both signals were typed into the open terminal, once each, in order, and are done within 15 s",
+         finished(s_a) and finished(s_b) and holding() and not runs_of("sw-slot-term")
+         and [("slot first" in e["prompt"], "slot second" in e["prompt"])
+              for e in events(session="sw-slot-term", who="term", ev="start")] == [(True, False), (False, True)]
+         and len(events(session="sw-slot-term", ev="paste_start")) == 2,
+         (sig_status(s_a), sig_status(s_b), f"{time.monotonic() - t0:.1f}s", events(session="sw-slot-term")))
+    await until(lambda: sig_status(s_cap) == "blocked", 5)
+    case(19, "(4) over the circuit-breaker cap: blocked, not typed",
+         sig_status(s_cap) == "blocked" and not events(session="sw-slot-cap", ev="paste_start")
+         and not runs_of("sw-slot-cap"), (sig_status(s_cap), events(session="sw-slot-cap")))
+    late = await Term().open("sw-slot-late")        # its signal has been queueing for a slot since before
+    await until(lambda: finished(s_late), 15)
+    case(19, "a terminal opened while its signal queues for a slot gets it typed in, once",
+         finished(s_late) and holding() and len(typed("sw-slot-late", "sw-slot-late job")) == 1
+         and not runs_of("sw-slot-late"), (sig_status(s_late), events(session="sw-slot-late")))
+    case(19, "(2) no terminal: still pending while the slots are held",
+         holding() and sig_status(s_none) == "pending" and not runs_of("sw-slot-none"), sig_status(s_none))
+    case(19, "(2) a hook-less terminal is still open and its signal pending",
+         sig_status(s_agy) == "pending" and not runs_of("sw-slot-agy")
+         and not events(session="sw-slot-agy", ev="exit"), (sig_status(s_agy), events(session="sw-slot-agy")))
+    (TMP / "go-sw-hold-1").touch()                  # one slot frees; the other two runs go on
+    await until(lambda: finished(s_none) and finished(s_agy), 20)
+    case(19, "(2) one slot freed: both ran in the background, once each, after it freed",
+         finished(s_none) and finished(s_agy)
+         and all(len(runs_of(c)) == 1 and runs_of(c)[0]["t"] >= events(session="sw-hold-1", ev="end")[0]["t"]
+                 for c in ("sw-slot-none", "sw-slot-agy"))
+         and not any(events(session=c, who="run", ev="end") for c in holds[1:]),
+         (sig_status(s_none), sig_status(s_agy), runs_of("sw-slot-none"), runs_of("sw-slot-agy")))
+    case(19, "(2) the hook-less terminal was closed before its run started",
+         events(session="sw-slot-agy", ev="exit") and runs_of("sw-slot-agy")
+         and events(session="sw-slot-agy", ev="exit")[0]["t"] <= runs_of("sw-slot-agy")[0]["t"],
+         events(session="sw-slot-agy"))
+    # the slots given up by terminal deliveries were not lost: three runs fit again, a fourth waits
+    again = [send(c, f"again hold=go-again {c}") for c in ("sw-hold-1", "sw-slot-none", "sw-three")]
+    (TMP / "go-sw-hold-2").touch()
+    (TMP / "go-sw-hold-3").touch()
+    await until(lambda: sum("hold=go-again" in e["prompt"] for e in events(who="run", ev="start")) == 3, 15)
+    s_extra = send("sw-hold-2", "extra")
+    await asyncio.sleep(2.5)
+    case(19, "all three slots are usable again and a fourth run waits",
+         sum("hold=go-again" in e["prompt"] for e in events(who="run", ev="start")) == 3
+         and sig_status(s_extra) == "pending", sig_status(s_extra))
+    (TMP / "go-again").touch()
+    await until(lambda: all(finished(i) for i in (*held_sigs, *again, s_extra)), 20)
+    level = peak = 0
+    for e in sorted(events(who="run"), key=lambda e: (e["t"], e["ev"] == "start")):
+        level += 1 if e["ev"] == "start" else -1
+        peak = max(peak, level)
+    case(19, "(3) never more than ORCH_MAX_CONCURRENT=3 background runs at once, and 3 were reached", peak == 3, peak)
+    case(19, "everything queued behind the slots finished", all(finished(i) for i in (*held_sigs, *again, s_extra)),
+         [sig_status(i) for i in (*held_sigs, *again, s_extra)])
+    for t in (term, agy, cap, late):
+        await t.close()
 
     # 4 · across every case above, no two writers of one card ever overlapped
     for c in CARDS:
