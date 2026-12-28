@@ -4147,19 +4147,23 @@ function teamBoard() {
 }
 
 // Card đổi cột thì trượt sang cột mới (View Transitions API); không có API, hoặc người dùng tắt chuyển
-// động, thì dựng lại như thường. teamBoard() đọc TEAM lúc chạy: lần dựng bị hoãn không đè bản mới hơn.
-function teamBoardMove() {
-  const moved = TEAM.subtasks.filter((s) => teamAt.has(s.id) && teamAt.get(s.id) !== tbCol(s)).map((s) => s.id);
-  teamAt = new Map(TEAM.subtasks.map((s) => [s.id, tbCol(s)]));
-  if (!moved.length || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return teamBoard();
-  const mark = (on) => moved.forEach((id) => {
-    const el = $("team-board").querySelector(`[data-st="${CSS.escape(id)}"]`);
-    if (el) el.style.viewTransitionName = on ? CSS.escape(id) : "";
+// động, thì dựng lại như thường. parts: [tên, selector] của những gì được chụp. draw() đọc dữ liệu lúc chạy:
+// lần dựng bị hoãn không đè bản mới hơn.
+function slideMoved(parts, draw) {
+  if (!parts.length || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return draw();
+  const mark = (on) => parts.forEach(([name, sel]) => {
+    const el = document.querySelector(sel);
+    if (el) el.style.viewTransitionName = on ? CSS.escape(name) : "";
   });
   mark(true);
-  const vt = document.startViewTransition(() => { teamBoard(); mark(true); });
+  const vt = document.startViewTransition(() => { draw(); mark(true); });
   vt.ready.catch(() => {});      // bị bỏ qua (tab ẩn, lần mới hơn): card vẫn được dựng, chỉ không trượt
   vt.finished.finally(() => mark(false));
+}
+function teamBoardMove() {
+  const moved = TEAM.subtasks.filter((s) => teamAt.has(s.id) && teamAt.get(s.id) !== tbCol(s));
+  teamAt = new Map(TEAM.subtasks.map((s) => [s.id, tbCol(s)]));
+  slideMoved(moved.map((s) => [s.id, `#team-board [data-st="${CSS.escape(s.id)}"]`]), teamBoard);
 }
 
 function teamRender() {
@@ -4226,6 +4230,12 @@ function stStages(s) {
   return ST_STAGES.map((_, j) => j < at ? "done" : j === at ? "now" : "");
 }
 
+// span, không phải div: card của Board là một <button>.
+function stProg(stages, was) {
+  return `<span class="st-prog" title="${ST_STAGES.map((l, j) => l + (stages[j] === "now" ? " (now)" : "")).join(" → ")}">${
+    stages.map((c, j) => `<span class="${c}${c === "done" && was && was[j] !== "done" ? " fill" : ""}"></span>`).join("")}</span>`;
+}
+
 // Vài dòng đầu cho ô tóm tắt trên card; `lệnh` trong backtick hiện mono.
 const stLines = (t, k) => String(t || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, k)
   .map((l) => esc(l).replace(/`([^`]+)`/g, "<code>$1</code>")).join("<br>");
@@ -4260,8 +4270,7 @@ function stCard(s, i, sc = "t") {
       <span class="st-chip">${esc(s.kind === "handoff" ? "handoff" : s.playbook)}</span></div>
     <div class="st-title">${esc(s.title || s.brief.split("\n")[0] || s.id)}</div>
     ${live ? `<div class="st-live" id="${sc}stl-${i}">${lastLine}</div>
-    <div class="st-prog" title="${ST_STAGES.map((l, j) => l + (stages[j] === "now" ? " (now)" : "")).join(" → ")}">${
-      stages.map((c, j) => `<span class="${c}${c === "done" && was && was[j] !== "done" ? " fill" : ""}"></span>`).join("")}</div>` : ""}
+    ${stProg(stages, was)}` : ""}
     ${s.status === "verifying" && s.done_when ? `<div class="st-box"><div>Done means</div><p>${stLines(s.done_when, 2)}</p></div>` : ""}
     ${s.status === "failed" && (v.findings || v.evidence || s.reason) ? `<div class="st-box bad"><div>${v.verdict ? "Verifier found" : "Stopped"}</div>
         <p>${stLines(v.findings || v.evidence || s.reason, 3)}</p></div>` : ""}
@@ -4612,7 +4621,8 @@ window.teamRender = teamRender;
 // (board_add). Id card là số nguyên. Share/Sync áp dụng cho board đang chọn.
 const BD_COLS = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"], ["dropped", "Dropped"]];
 let BOARD = { agents: [], cards: [], open: {} }, bdOwner = "", bdShowDropped = false, bdEdit = 0,
-  bdSeq = 0, bdOpen = 0, bdColsHtml = "", bdMHtml = "";   // bdOpen: card trong hộp thoại
+  bdSeq = 0, bdOpen = 0, bdColsHtml = "", bdMHtml = "",   // bdOpen: card trong hộp thoại
+  bdAt = new Map();   // id → cột ở lần dựng trước, để biết card nào vừa đổi cột
 const boardVisible = () => !$("tab-board").hidden;
 const bdQ = (o) => "?" + new URLSearchParams({ ...(currentWS ? { workspace_id: currentWS } : {}), ...o });
 
@@ -4639,11 +4649,10 @@ let SHARE = null, bdSyncing = false;
 function shareRender() {
   const has = !!(SHARE && SHARE.remote), l = SHARE && SHARE.last, st = $("bd-sync-st");
   $("bd-share").disabled = !SHARE;
-  $("bd-sync").disabled = !has || bdSyncing;
+  $("bd-sync").hidden = !has;
+  $("bd-sync").disabled = bdSyncing;
   $("bd-sync").textContent = bdSyncing ? "Syncing…" : "Sync";
   $("bd-sync").setAttribute("aria-busy", bdSyncing);
-  $("bd-sync").title = has ? "Send this board's changes to the remote and get everyone else's"
-    : "Share this board first: save a git remote link";
   st.textContent = bdSyncing ? "Syncing…" : !l ? "" : l.error ? `Sync failed: ${l.error}`
     : `Synced ${new Date(l.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${l.received} received, ${
       l.sent} sent${l.skipped ? ` · ${l.skipped} file(s) skipped` : ""}`;
@@ -4686,67 +4695,90 @@ async function shareSave() {
 window.boardSync = boardSync; window.shareOpen = shareOpen; window.shareClose = shareClose;
 window.shareSave = shareSave;
 
-// Ai giữ card (in_progress: "người · agent"), hoặc người khác đã viết nó (card đến qua Sync).
-function bdWho(c) {
-  if (c.status === "in_progress") return [c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ");
-  return c.created_by && c.created_by !== (SHARE && SHARE.name) ? c.created_by : "";
+// Ai giữ card: "người · agent". Chỉ card In progress có người giữ.
+const bdWho = (c) => c.status === "in_progress" ? [c.claimed_by, c.claimed_agent].filter(Boolean).join(" · ") : "";
+// Trạng thái của sub-agent gắn với card: [chữ trên mặt card, câu trong hộp thoại].
+const BD_WORK = { queued: ["Queued", "a sub-agent will start on it soon"], running: ["Building", "a sub-agent is building it now"],
+  fixing: ["Fixing", "a sub-agent is fixing it now"], verifying: ["Being checked", "a verifier is checking it now"],
+  passed: ["Passed"], failed: ["Failed"] };
+// Việc đã xong chỉ còn đáng nói khi card chưa xong: passed chờ merge, failed chờ người quyết.
+function bdWork(c) {
+  const st = c.task_status, open = c.status === "in_progress" || (c.status === "todo" && st === "failed");
+  return (ST_ACTIVE.includes(st) || open) && BD_WORK[st] || [];
 }
-// Cột chỉ hiện số + tiêu đề (+ ai giữ); bấm card mở hộp thoại #bd-modal chứa toàn bộ card và mọi nút.
+// Mặt card: số + tiêu đề, ai giữ, sub-agent đang làm tới đâu. Bấm mở hộp thoại #bd-modal: toàn bộ card và mọi nút.
 function bdCard(c) {
-  return `<button type="button" class="st-card bd-card s-${c.status}" data-card="${c.id}" onclick="boardOpen(${c.id})"
-    aria-label="Card #${c.id}: ${esc(c.title)}"><span class="st-title"><span class="bd-num">#${c.id}</span> ${esc(c.title)}</span>${
-    bdWho(c) ? `<span class="st-who bd-who">${esc(bdWho(c))}</span>` : ""}</button>`;
+  const who = bdWho(c), [word] = bdWork(c);
+  return `<button type="button" class="st-card bd-card s-${c.status}" id="bd-c-${c.id}" data-card="${c.id}" onclick="boardOpen(${c.id})"
+    aria-label="Card #${c.id}: ${esc([c.title, who && `held by ${who}`, word].filter(Boolean).join(", "))}"><span class="st-title" title="${
+    esc(c.title)}"><span class="bd-num">#${c.id}</span> ${esc(c.title)}</span>${
+    who || word ? `<span class="st-top">${who ? `<span class="bd-who" title="Held by ${esc(who)}"><i data-i="${
+      esc([...who][0].toUpperCase())}"></i>Held by ${esc(who)}</span>` : ""}${word ? badge(word, ST_BADGE[c.task_status]) : ""}</span>` : ""}${
+    ST_ACTIVE.includes(c.task_status) ? stProg(stStages({ status: c.task_status })) : ""}</button>`;
 }
 
 function bdDialog(c) {
-  const task = c.subtask_id ? `<span class="st-chip mono" title="Linked sub-agent task">${esc(c.subtask_id)}</span>`
-    + badge(esc(c.task_status || "removed"), ST_BADGE[c.task_status]) : "";
-  const who = bdWho(c), held = c.status === "in_progress" && who ? ` · Held by ${esc(who)}` : "";
-  const by = (c.source === "agent" ? `Added by ${esc(c.created_by || "an agent")}` : c.source === "user" ? "Added by You" : "")
-    + held;
-  const head = `<h3 id="bd-m-title"><span class="bd-num">#${c.id}</span><span class="bd-m-t">${esc(c.title)}</span>
-      <span class="spacer"></span>
+  const who = bdWho(c), live = ST_ACTIVE.includes(c.task_status), editing = bdEdit === c.id;
+  const mine = !c.created_by || c.created_by === (SHARE && SHARE.name);
+  const by = c.source === "user" && mine ? "you" : c.created_by || (c.source === "agent" ? "an agent" : "");
+  const line = [who && `${who} holds it`, live && bdWork(c)[1], by && `added by ${by}`].filter(Boolean).join(" · ");
+  const task = c.subtask_id ? ` title="Sub-agent task ${esc(c.subtask_id)}"` : "";
+  // Ghi chú tự động mở đầu bằng id của việc; khi việc đang chạy thì dòng trạng thái đã nói rồi.
+  const auto = /^st_\w+/, note = live && auto.test(c.note) ? "" : (c.note || "").replace(auto, "Sub-agent task");
+  const head = `<h3 id="bd-m-title"><span class="bd-num">#${c.id}</span>${editing
+      ? `<input id="bd-e-title" maxlength="200" value="${esc(c.title)}" aria-label="Card title">`
+      : `<span class="bd-m-t">${esc(c.title)}</span><span class="spacer"></span>`}
       <button type="button" id="bd-m-close" class="icon-btn" onclick="boardClose()" title="Close" aria-label="Close">${ic("x")}</button></h3>
-    <div class="st-top"><span class="st-who">${by}</span>${task}</div>`;
-  if (bdEdit === c.id) return `${head}<div class="page-form" style="padding:0">
-      <input id="bd-e-title" maxlength="200" value="${esc(c.title)}" aria-label="Card title">
+    <div class="bd-status"${task}>${esc(who ? line : line.charAt(0).toUpperCase() + line.slice(1))}</div>`;
+  if (editing) return `${head}<div class="page-form" style="padding:0">
       <textarea id="bd-e-body" rows="8" aria-label="Card details" placeholder="Details (optional)">${esc(c.body)}</textarea>
       <div class="st-acts"><button type="button" class="primary" onclick="boardSave(${c.id})" title="Save the title and details">Save</button>
-        <button type="button" class="st-sec" onclick="boardEditOpen(0)" title="Keep the card as it was">Cancel</button></div></div>`;
-  const acts = `<div class="st-acts">
-      <select id="bd-m-move" class="mini" aria-label="Move to" title="Move to another column" onchange="boardMove(${c.id}, this.value)">${
-        BD_COLS.map(([k, l]) => `<option value="${k}"${k === c.status ? " selected" : ""}>${l}</option>`).join("")}</select>
-      <button type="button" id="bd-m-edit" class="st-sec" onclick="boardEditOpen(${c.id})" title="Edit the title and details" aria-label="Edit">${ic("edit", "sm")}</button>
-      <button type="button" id="bd-m-del" class="st-sec" onclick="boardDelete(${c.id})" title="Delete this card" aria-label="Delete">${ic("trash", "sm")}</button>
-    </div>`;
+        <button type="button" class="secondary" onclick="boardEditOpen(0)" title="Keep the card as it was">Cancel</button></div></div>`;
   return `${head}
     ${c.body ? `<div class="bd-body">${esc(c.body)}</div>` : ""}
-    ${c.note ? `<div class="st-note" title="Last automatic change">${esc(c.note)}</div>` : ""}
-    ${acts}`;
+    ${note ? `<div class="st-note">${esc(note)}</div>` : ""}
+    <div class="st-acts"><label for="bd-m-move">Move to</label>
+      <select id="bd-m-move" class="mini" onchange="boardMove(${c.id}, this.value)">${
+        BD_COLS.map(([k, l]) => `<option value="${k}"${k === c.status ? " selected" : ""}>${l}</option>`).join("")}</select>
+      <span class="spacer"></span>
+      <button type="button" id="bd-m-edit" class="secondary" onclick="boardEditOpen(${c.id})" title="Edit the title and details">Edit</button>
+      <button type="button" id="bd-m-del" class="danger" onclick="boardDelete(${c.id})" title="Delete this card">Delete</button>
+    </div>`;
 }
 
 function boardRender() {
   const { agents, cards, open } = BOARD;
   const who = agents.find((s) => s.id === bdOwner);
+  $("bd-head").hidden = !agents.length;
   $("bd-agent").innerHTML = agents.map((s) => `<option value="${esc(s.id)}"${
     s.id === bdOwner ? " selected" : ""}>${esc(s.name)}${open[s.id] ? ` · ${open[s.id]} open` : ""}</option>`).join("");
   $("bd-empty").hidden = !!cards.length;
-  $("bd-empty").textContent = !agents.length ? "No agents in this workspace yet."
-    : `${who ? who.name : "This agent"} has no cards yet. Directors add cards: ask the agent to keep `
-    + "a backlog and it adds them with board_add.";
+  $("bd-empty-t").textContent = who ? `${who.name} has no cards yet` : "No agents in this workspace yet";
   $("bd-cols").hidden = !cards.length;
-  const cols = BD_COLS.map(([k, label]) => {
-    const list = cards.filter((c) => c.status === k);
-    const fold = k === "dropped" && !bdShowDropped && list.length;
-    const toggle = k === "dropped" && list.length ? `<button class="secondary" onclick="boardFold()" aria-expanded="${!fold}"
-      title="${fold ? "Show" : "Hide"} dropped cards">${fold ? "Show" : "Hide"}</button>` : "";
-    return `<div class="tb-col" data-col="${k}"><div class="tb-head"><span class="tb-dot ${k}"></span>${label}
-      <span class="n">${list.length}</span>${toggle}</div>${
-      fold ? "" : list.map(bdCard).join("") || `<div class="tb-empty">Nothing here</div>`}</div>`;
-  }).join("");
-  // refresh chạy vài giây một lần: chỉ ghi DOM khi khác, nếu không mất focus, chọn chữ, cuộn
-  if (cols !== bdColsHtml) $("bd-cols").innerHTML = bdColsHtml = cols;
+  const moved = cards.filter((c) => bdAt.has(c.id) && bdAt.get(c.id) !== c.status);
+  bdAt = new Map(cards.map((c) => [c.id, c.status]));
+  // Hộp thoại cũng được chụp, nếu không card đang trượt sẽ nằm ĐÈ lên nó.
+  slideMoved(moved.length ? [...moved.map((c) => [`bd-${c.id}`, `#bd-c-${c.id}`]), ["bd-modal", "#bd-modal"]] : [], bdCols);
   bdDraw(false);
+}
+function bdCols() {
+  const box = $("bd-cols");
+  const cols = BD_COLS.map(([k, label]) => {
+    const list = BOARD.cards.filter((c) => c.status === k), drop = k === "dropped";
+    const name = `<span class="tb-dot ${k}"></span>${label} <span class="n">${list.length}</span>`;
+    return `<div class="tb-col" data-col="${k}">${drop && !bdShowDropped
+      ? `<button type="button" id="bd-fold" class="bd-rail" onclick="boardFold()" aria-expanded="false" title="Show dropped cards">${ic("chev", "sm")}${name}</button>`
+      : `<div class="tb-head">${name}${drop ? `<button type="button" id="bd-fold" class="secondary" onclick="boardFold()" aria-expanded="true"
+          title="Hide dropped cards">Hide</button>` : ""}</div><div class="bd-list">${list.map(bdCard).join("")}</div>`}</div>`;
+  }).join("");
+  // refresh chạy vài giây một lần: chỉ ghi DOM khi khác, và giữ focus + chỗ cuộn của từng cột
+  if (cols === bdColsHtml) return;
+  const f = box.contains(document.activeElement) ? document.activeElement.id : "";
+  const tops = bdColsHtml ? [...box.querySelectorAll(".bd-list")].map((e) => e.scrollTop) : [];
+  box.innerHTML = bdColsHtml = cols;
+  box.classList.toggle("folded", !bdShowDropped);
+  box.querySelectorAll(".bd-list").forEach((e, i) => { e.scrollTop = tops[i] || 0; });
+  if (f && $(f)) $(f).focus({ preventScroll: true });
 }
 // force: vẽ lại cả khi đang gõ (chính người dùng vừa mở/đóng ô sửa).
 function bdDraw(force) {
@@ -4773,7 +4805,7 @@ function boardClose() {
   const id = bdOpen;
   bdOpen = bdEdit = 0;
   $("bd-modal").hidden = true;
-  const el = document.querySelector(`#bd-cols [data-card="${id}"]`);
+  const el = $(`bd-c-${id}`) || $("bd-fold");   // card nằm trong Dropped đang gập
   if (el) el.focus();
 }
 
@@ -4790,6 +4822,7 @@ async function boardDo(path, method, body) {
 function boardPick(id) {
   if (bdOpen) boardClose();
   bdOwner = id;
+  bdColsHtml = "";   // board khác: cuộn lại từ đầu
   SHARE = null;   // the last board's link must not show, or be saved, under this one
   shareRender();
   boardLoad().catch((e) => console.error(e));
