@@ -94,6 +94,9 @@ worktree and branch by itself (at startup, after each task ends, and every 10 mi
 <span class="ui">merged · cleaned up</span>. A worktree with uncommitted files, or a branch that is not merged, is
 left alone; files git ignores (such as <code>.env</code>) do not count as changes and are removed with it. A squash
 merge is not recognised, so use <span class="ui">Discard</span> for those.</p>
+<p>The CLI conversations of a finished sub-agent and its verifiers are deleted from your disk 7 days after it ends; its
+report and verdict stay on the Team tab. Set <code>ORCH_SUBAGENT_TRANSCRIPT_DAYS</code> in
+<a href="settings.html#env"><code>.env</code></a> to another number of days, or to <code>0</code> to keep them.</p>
 
 <h2 id="verifier">The verifier</h2>
 <p>When a sub-agent ends its turn, Donezo starts a brand-new agent, the <em>verifier</em>, to check the

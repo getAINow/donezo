@@ -166,7 +166,7 @@ RENAMED_TEMPLATES = {"surveyor": LIBRARIAN}
 DEFAULT_GROUP = "grp_default"
 DRY_RUN = os.environ.get("ORCH_DRY_RUN", "0") == "1"
 POLL_INTERVAL = int(os.environ.get("ORCH_POLL_INTERVAL", "5"))
-SWEEP_INTERVAL = 600   # s — run_loop dọn worktree đã merge của đội (team.sweep_merged) mỗi bấy nhiêu
+SWEEP_INTERVAL = 600   # s — run_loop dọn worktree đã merge + transcript cũ của đội (team.sweep_soon) mỗi bấy nhiêu
 MAX_CONCURRENT = int(os.environ.get("ORCH_MAX_CONCURRENT", "3"))
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
 # Nơi claude cất transcript — dùng để hỏi "CLI này mở được id đó không" trước khi đổi engine
@@ -3509,6 +3509,14 @@ def delete_cli_session(sid, cli):
     path = _transcript_path(sid, cli)
     if not path:
         return {"error": f"{cli} has no session '{sid}' on this machine"}
+    out = _delete_transcript(sid, cli, path)
+    if not out.get("error"):
+        print(f"[orchestrator] 🗑 xoá transcript {cli} '{sid}' ({path})")
+    return out
+
+
+def _delete_transcript(sid, cli, path):
+    """Phần xoá file của delete_cli_session. Chỗ gọi đã tự kiểm không card nào còn cần transcript này."""
     try:
         path.unlink()
     except OSError as e:
@@ -3528,7 +3536,6 @@ def delete_cli_session(sid, cli):
             out["session_env"] = 1
         except (OSError, FileNotFoundError):
             pass
-    print(f"[orchestrator] 🗑 xoá transcript {cli} '{sid}' ({path})")
     return out
 
 
@@ -6384,11 +6391,14 @@ def build_app():
             busy = "Agent is working" if _WRITERS[sid]["kind"] == "run" else "Terminal is open in another tab"
             await websocket.close(code=4409, reason=busy)
             return
+        import team
         cwd = (s.get("cwd") or "").strip() or str(Path.home())
         env = dict(os.environ, TERM="xterm-256color", **(extra_env or {}))
         argv = None
         try:
             argv = argv_for(s)
+            if kind == "terminal" and (note := team.gone_note(s)):
+                await websocket.send_text(f"\x1b[33m{note}\x1b[0m\r\n")
             term = Pty(argv, cwd, env)
         except Exception as e:  # noqa: BLE001 — CLI thiếu / ConPTY từ chối / cwd sai
             await websocket.send_text(
