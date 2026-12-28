@@ -878,6 +878,11 @@ check("the inspector Overview has no Session or Tools row",
       set(re.findall(r"<span>(?:Session|Tools)</span>", JS)),
       "users never set these values and cannot read them")
 
+check("the inspector Overview has no Brain heading and keeps the model select",
+      set(re.findall(r"<h4>Brain</h4>", JS))
+      | ({"Model select missing"} if "<label>Model ${modelSel(s, id)}</label>" not in JS else set()),
+      "the heading was removed on request; the selects stay")
+
 # Needs you shows the server's calendar day by default; older rows sit behind a toggle that survives re-render.
 gaps = set()
 import subprocess
