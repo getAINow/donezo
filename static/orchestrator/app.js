@@ -2285,8 +2285,7 @@ function renderInspector() {
     </div>
     ${now}
     <div class="insp-sec">
-      <h4>Brain</h4>
-      <div class="insp-brain">
+      <div class="insp-brain" role="group" aria-label="Model and effort">
         <label>Model ${modelSel(s, id)}</label>
         <label>Effort ${effortSel}</label>
       </div>
