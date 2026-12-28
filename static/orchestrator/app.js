@@ -2247,7 +2247,6 @@ function renderInspector() {
 
   const id = encodeURIComponent(s.id);
   const engine = engineOfModel(s.model);
-  const tools = JSON.parse(s.allowed_tools || "[]") || [];
   // Mức hiện ra bám theo model của CHÍNH session này — gpt-5.5 không có 'max', đừng mời chọn.
   const effortSel = `<select onchange="setEffort('${id}', this.value)">`
     + effortOptsFor(s.model).map((e) =>
@@ -2281,8 +2280,6 @@ function renderInspector() {
           : `<span class="eng-chip eng-${esc(engine)}">${esc(engine)}</span>`}
         ${badge(s.status, { running: "b-blue", paused: "b-amber", stopped: "b-red" }[s.status] || "b-gray")}
       </div>
-      <div class="insp-kv"><span>Session</span><span class="mono" title="${esc(s.id)}">${esc(s.id)}</span></div>
-      <div class="insp-kv"><span>Tools</span><span title="${esc(tools.join(", ") || "every tool allowed")}">${tools.length ? tools.length + " allowed" : "all tools"}</span></div>
     </div>
     ${now}
     <div class="insp-sec">
