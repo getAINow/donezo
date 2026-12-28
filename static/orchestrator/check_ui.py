@@ -150,6 +150,7 @@ check("opening a workspace starts the shown terminal first, hidden ones staggere
 
 # 7c · A pane's first load sits behind a loading screen until every terminal is ready: percent never goes back,
 # 100 only when all are ready, 0 terminals = done at once, and a cap so a broken terminal never traps the user.
+import json
 import os
 import subprocess
 gaps = set()
@@ -604,11 +605,91 @@ if fn("busyOpen").count("esc(wsName(") < 2:
 check("opening a workspace never closes one with a running agent", gaps,
       "only an idle pane may be replaced; both busy = nothing changes and a dialog says why")
 
-# Team tab: model trước dòng effort, nhưng row cũ không có model thì không được ra "auto · " / "None · ".
-check("a sub-task card shows its model before the effort only when it has one",
-      set() if '${s.model ? modelLabel(s.model) + " · " : ""}${s.effort_line}' in fn("stCard")
-      else {"stCard must add the model part only when s.model is set"},
-      "an empty model must leave the plain effort line")
+# Team tab: pipeline trước, workflow sau; hàng trên không lặp số đếm của cột; đoạn giải thích đã ở hộp Delegate.
+gaps = set()
+tab = HTML[HTML.index('<div id="tab-team"'):HTML.index('<div id="tab-board"')]
+if not 0 < tab.find('id="team-board"') < tab.find('id="team-wf"'):
+    gaps.add("the sub-agent pipeline (#team-board) must come before the Workflows section")
+if 'class="team-lead"' in tab or "in its own git worktree" in tab:
+    gaps.add("the always-visible explanation paragraph is back; the Delegate dialog already says it")
+for n in ("st.building", "st.verifying", "st.passed_24h", "st.failed_24h", "team-stat "):
+    if n in fn("teamRender"):
+        gaps.add(f"the top row repeats a column count ({n})")
+if "sent_back_24h" not in fn("teamRender"):
+    gaps.add("the top row must keep the sent-back-to-fix figure")
+if "<article" not in fn("wfDefCard") or "<details><summary>" not in fn("wfDefCard").split("<article", 1)[-1]:
+    gaps.add("a workflow definition must be one line that opens to its roles")
+if "|| wfEmpty()" not in fn("teamRender"):
+    gaps.add('"No … runs" may show only when no run is listed')
+check("the Team tab starts with the pipeline and says each count once", gaps,
+      "pipeline first, workflows below, no count pills, no explanation paragraph")
+
+# Chưa giao việc nào: một trạng thái trống có nút, không phải bốn cột rỗng.
+gaps = set()
+empty = tab[tab.find('id="team-empty"'):tab.find('id="team-pipe"')] if 'id="team-empty"' in tab else ""
+if 'onclick="teamDelegateOpen()"' not in empty or "Delegate a task" not in empty:
+    gaps.add("#team-empty needs a Delegate a task button")
+if '$("team-head").hidden = $("team-pipe").hidden = !st.total' not in fn("teamRender") \
+        or '$("team-empty").hidden = !!st.total' not in fn("teamRender"):
+    gaps.add("teamRender must swap the top row and the pipeline for #team-empty when nothing was ever delegated")
+if re.search(r"\.team-empty \{[^}]*display:", HTML):
+    gaps.add(".team-empty may set display only under :not([hidden]), or it shows above a full pipeline")
+if '$("team-main").hidden = ' not in fn("teamRender"):
+    gaps.add("the lower half must hide when it has nothing to show")
+check("an empty workspace shows one empty state on the Team tab", gaps, "one short text and one button")
+
+# Mặt card chỉ có thứ để lướt; phần còn lại ở drawer. Chạy stCard thật bằng node trên vài việc mẫu.
+gaps = set()
+card = fn("stCard")
+if "teamDetails(" not in card or "<details" in card:
+    gaps.add("Details must open the drawer (teamDetails), not grow the card")
+js = """const esc = (s) => String(s ?? ""), modelLabel = (m) => m, badge = (t) => t, EV_ICON = {}, ST_BADGE = {};
+const fmtAge = () => "41 m", secsSince = () => 1;
+""" + "\n".join(re.findall(r"\nconst (?:ST_ACTIVE|ST_STAGES|stAttempt|stBtn|stCanDiff|stWas|stLines) = [^;]*;", JS)) \
+    + fn("stStages") + fn("stModel") + card + fn("diffHtml") + """
+const s = (o) => ({ id: "st_1", kind: "subagent", playbook: "feature", title: "T", brief: "B", done_when: "D", attempts: 1, max_attempts: 3,
+  model: "Opus", effort_line: "effort: medium → high (stepped up 1 level after a verifier FAIL)", branch: "orch/st_1", worktree: "/w/st_1",
+  created_at: "x", ended_at: "x", verdict: { verdict: "PASS", sha: "abcdef123456" }, ...o });
+const text = (h) => h.replace(/<[^>]*>/g, "|");
+console.log(JSON.stringify({ all: ["passed", "failed", "verifying", "running", "cancelled"].map((x) => stCard(s({ status: x }), 0)).join(""),
+  queued: stCard(s({ status: "queued", attempts: 0, branch: "", verdict: {} }), 0), plain: text(stCard(s({ status: "passed", model: "", effort_line: "effort: high" }), 0)),
+  merged: stCard(s({ status: "passed", cleaned: 1 }), 0), diff: diffHtml("@@ -1 +1 @@\\n-a\\n+b\\n") }));"""
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20, env={**os.environ})
+    if r.returncode:
+        gaps.add("stCard does not run on sample tasks: " + (r.stderr.strip().splitlines() or ["?"])[-1])
+    else:
+        out = json.loads(r.stdout)
+        for bad in ("orch/st_", "Director notified", "Verified at", "abcdef1", "stepped up"):
+            if bad in out["all"]:
+                gaps.add(f"a card face still shows {bad!r}")
+        if ">Opus · medium → high<" not in out["all"] or "Attempt 2 of 3 · " not in out["all"]:
+            gaps.add("a card needs its model line and its attempt line")
+        if ">Queued<" not in out["queued"] or 'class="now"' in out["queued"] or 'class="done"' in out["queued"]:
+            gaps.add('a task that has not started must say "Queued" with no lit progress part')
+        if "|high|" not in out["plain"]:
+            gaps.add("an old task without a model must show the plain effort")
+        if '<span class="st-state">merged</span>' not in out["merged"]:
+            gaps.add('a merged task must say "merged" in its foot')
+        if "\n" in out["diff"] or out["diff"].count("<span") != 3:
+            gaps.add("diffHtml must give one block per line and no newline between them (a blank line in a <pre>)")
+except FileNotFoundError:
+    pass   # no node: the structural checks still run
+check("a sub-task card face is short: no branch, commit or director line", gaps, "stCard, stModel, stStages, diffHtml")
+
+gaps = set()
+dr = fn("drRender")
+for need in ('s.branch', '"Verified commit"', 's.session_name', 's.worktree', '"Builder run"', '"Verifier run"', '"Diff"', '"Copy merge"',
+             '"Discard"', 'sec("Brief"', 'sec("Done means"', "Verifier result", '"Builder\'s report"'):
+    if need not in dr:
+        gaps.add(f"the details drawer must show {need}")
+if '(drSt || teamVisible())) closeDrawer()' not in JS or ".st-details`" not in fn("closeDrawer"):
+    gaps.add("Escape must close the drawer and focus must return to the card's Details button")
+if '"d" ? drSt' not in JS:
+    gaps.add("drawer buttons must act on the task it shows, never on a list position that a refresh can shift")
+if "prefers-reduced-motion" not in fn("teamBoardMove") or "::view-transition-group(*)" not in HTML:
+    gaps.add("the column move must stay off under prefers-reduced-motion")
+check("a card's Details open in the right-hand drawer", gaps, "teamDetails, drRender, closeDrawer")
 
 # Director cần git: spawn trả needs_git → dialog phải hiện nút Set up git here, gọi /api/git/setup
 # rồi thử spawn lại đúng một lần. Mất một mảnh là người dùng kẹt ở lỗi không có lối ra.
@@ -629,7 +710,7 @@ check("a director without git gets a Set up git here button that retries the spa
 # keepOpen keeps it open across refreshes.
 gaps = set()
 if 'id="team-wf" class="team-wf"' not in HTML or 'id="team-wf-runs"' not in HTML:
-    gaps.add("index.html needs #team-wf (hidden by default) with #team-wf-runs above the board")
+    gaps.add("index.html needs #team-wf (hidden by default) with #team-wf-runs below the board")
 if '$("team-wf").hidden = !wf.length && !defs.length' not in fn("teamRender") \
         or 'keepOpen($("team-wf-runs")' not in fn("teamRender") \
         or 'keepOpen($("team-wf-defs")' not in fn("teamRender"):

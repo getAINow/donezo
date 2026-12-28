@@ -109,6 +109,8 @@ let PAIR_CAP = 4;        // trần ping-pong mỗi cặp agent; đồng bộ t�
 let PAIR_WINDOW_MIN = 60;  // cửa sổ đếm, phút; đồng bộ từ /health.
 
 let openRunId = null;   // run đang mở trong drawer (null = đóng)
+let drSeq = 0;          // tăng mỗi lần drawer đổi nội dung: câu trả lời về muộn không ghi đè cái mới
+let drSt = null, drSc = "", drShow = false, drHtml = "";   // việc của đội đang mở trong drawer (teamDetails)
 let currentWS = "";     // workspace đang lọc ("" = tất cả, admin view)
 let WORKSPACES = [];    // cache danh sách workspace (đồng bộ mỗi refreshAll)
 let GROUPS = [];        // cache danh sách group (shell; pane không dùng)
@@ -2985,6 +2987,7 @@ window.mcpOpen = mcpOpen;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("na-modal").hidden) newAgentClose();
   if (e.key === "Escape" && !$("td-modal").hidden) teamDelegateClose();
+  else if (e.key === "Escape" && (drSt || teamVisible())) closeDrawer();
   if (e.key === "Escape" && !$("sg-modal").hidden) sigClose();
   if (e.key === "Escape" && !$("bd-modal").hidden) boardClose();
   if (e.key === "Escape" && !$("sh-modal").hidden) shareClose();
@@ -3459,11 +3462,13 @@ async function openRun(runId) {
   $("drawer-overlay").classList.add("open");
   try {
     const steps = await api("/api/runs/" + runId + "/events");
+    if (openRunId !== runId) return;
     $("dr-body").innerHTML = steps.length
       ? pairTools(coalesceEvents(steps)).map(evRow).join("")
       : `<div class="empty">No steps yet — the run may still be starting.</div>`;
     scrollDrawerBottom();
   } catch (e) {
+    if (openRunId !== runId) return;
     $("dr-body").innerHTML = `<div class="empty" style="color:var(--red)">Load failed: ${esc(e)}</div>`;
   }
 }
@@ -3471,6 +3476,10 @@ window.openRun = openRun;
 
 function closeDrawer() {
   openRunId = null;
+  drSeq++;
+  const st = drSt;
+  drSt = null; drShow = false;
+  $("dr-back").hidden = true;
   $("dr-body").innerHTML = "";   // run dài có thể để lại hàng nghìn dòng, mở lần sau dựng lại
   $("drawer").classList.remove("open");
   $("drawer-overlay").classList.remove("open");
@@ -3478,6 +3487,9 @@ function closeDrawer() {
     document.body.insertBefore($("drawer"), $("drawer-overlay").nextSibling);
     for (const el of document.querySelectorAll(".act-row.sel")) el.classList.remove("sel");
   }
+  // Card có thể đã được dựng lại trong lúc drawer mở: tìm nút Details theo id của việc.
+  const b = st && document.querySelector(`${drSc === "i" ? "#insp-team-list" : "#team-board"} [data-st="${CSS.escape(st.id)}"] .st-details`);
+  if (b) b.focus();
 }
 window.closeDrawer = closeDrawer;
 
@@ -3485,6 +3497,7 @@ window.closeDrawer = closeDrawer;
 // (đang chạy thì openRun đặt openRunId → SSE append messages live).
 async function openSessionRun(sid) {
   const s = (cvLast.sessions || []).find((x) => x.id === sid);
+  const my = ++drSeq;
   openRunId = null;
   $("dr-title").textContent = `Run · ${s ? s.name : sid}`;
   $("dr-badge").innerHTML = "";
@@ -3493,14 +3506,17 @@ async function openSessionRun(sid) {
   $("drawer-overlay").classList.add("open");
   try {
     const runs = await api(`/api/sessions/${encodeURIComponent(sid)}/runs`);
+    if (my !== drSeq) return;
     if (!runs.length) {
       $("dr-body").innerHTML = `<div class="empty">This session has no runs yet.</div>`;
       return;
     }
     await openRun(runs[0].id);
+    if (my !== drSeq) return;
     $("dr-title").textContent = `Run #${runs[0].id} · ${s ? s.name : ""}`;
     $("dr-badge").innerHTML = badge(runs[0].status, RUN_BADGE[runs[0].status]);
   } catch (e) {
+    if (my !== drSeq) return;
     $("dr-body").innerHTML = `<div class="empty" style="color:var(--red)">Error: ${esc(e)}</div>`;
   }
 }
@@ -3998,6 +4014,7 @@ async function inspTeamLoad(sid, force) {
       INSP_TEAM = { sid, data, at: Date.now() };
       const box = $("insp-team-list");
       if (box && selSid === sid) keepOpen(box, () => { box.innerHTML = inspTeamHtml(sid); });
+      drRefresh(data.subtasks);
     } catch (e) { console.error(e); }
     finally { inspTeamBusy = null; }
   })();
@@ -4005,11 +4022,19 @@ async function inspTeamLoad(sid, force) {
 }
 
 // Panel dựng lại mỗi lần refresh; <details> người dùng đang mở (findings, báo cáo) phải mở lại đúng
-// chỗ, không thì cứ vài giây là gập mất thứ họ đang đọc.
+// chỗ, không thì cứ vài giây là gập mất thứ họ đang đọc. Nút đang giữ focus cũng vậy.
 function keepOpen(box, rebuild) {
   const key = (d) => { const c = d.closest("[data-st]"); return c ? c.dataset.st + "|" + [...c.querySelectorAll("details")].indexOf(d) : ""; };
   const open = new Set([...box.querySelectorAll("details[open]")].map(key));
+  const at = box.contains(document.activeElement) ? document.activeElement : null;
+  const card = at && at.closest("[data-st]");
+  const nth = card ? [...card.querySelectorAll("button, summary")].indexOf(at) : -1;
   rebuild();
+  if (nth >= 0) {
+    const el = box.querySelector(`[data-st="${CSS.escape(card.dataset.st)}"]`);
+    const b = el && el.querySelectorAll("button, summary")[nth];
+    if (b) b.focus({ preventScroll: true });
+  }
   if (open.size) box.querySelectorAll("details").forEach((d) => { if (open.has(key(d))) d.open = true; });
 }
 
@@ -4020,11 +4045,13 @@ function inspShowTeam(sid) {
 }
 window.inspShowTeam = inspShowTeam;
 
-// Tab Team nạp từng trang 10 card / 10 quyết định, cuộn tới đáy thì nạp tiếp. Lọc và đếm ở server.
+// Tab Team nạp từng trang 10 card / 10 quyết định. Quyết định: cuộn tới đáy thì nạp tiếp; card: bấm nút,
+// vì workflow và cột quyết định nằm DƯỚI pipeline, tự nạp thì chúng chạy mãi. Lọc và đếm ở server.
 const TEAM_PAGE = 10;
 let teamSeq = 0, teamGen = 0, teamObs = null;
 const teamBusy = { subtasks: false, decisions: false };
 const TEAM_MORE = { subtasks: "team-board-more", decisions: "team-dec-more" };
+const TEAM_MORE_TXT = { subtasks: "Show older tasks", decisions: "" };
 
 function teamUrl(p) {
   const dir = $("team-dir").hidden ? "" : $("team-dir").value;
@@ -4065,20 +4092,22 @@ async function teamMore(k) {
     TEAM[k + "_more"] = t[k + "_more"];
     if (sub) Object.assign(TEAM, { counts: t.counts, stats: t.stats });
   } catch (e) { console.error(e); return; }   // không render: tránh thử lại liên tục
-  finally { teamBusy[k] = false; $(TEAM_MORE[k]).textContent = ""; }
+  finally { teamBusy[k] = false; $(TEAM_MORE[k]).textContent = TEAM_MORE_TXT[k]; }
   teamRender();
 }
+window.teamMore = teamMore;
 
 // Quan sát lại sau mỗi lần dựng: observe() mới luôn báo trạng thái hiện tại, nên nạp xong mà đáy
 // vẫn trong tầm nhìn thì nạp tiếp. Chưa cuộn thì chưa nạp (cột quyết định ngắn, đáy của nó lộ
 // ngay từ đầu) — trừ khi tab không đủ dài để cuộn.
 function teamSentinels() {
   const box = $("tab-team");
-  const watch = () => Object.values(TEAM_MORE).forEach((id) => { teamObs.unobserve($(id)); teamObs.observe($(id)); });
+  const more = $(TEAM_MORE.decisions);
+  const watch = () => { teamObs.unobserve(more); teamObs.observe(more); };
   if (!teamObs) {
     teamObs = new IntersectionObserver((es) => es.forEach((e) => {
       if (e.isIntersecting && (box.scrollTop > 0 || box.scrollHeight <= box.clientHeight))
-        teamMore(e.target.id === TEAM_MORE.subtasks ? "subtasks" : "decisions");
+        teamMore("decisions");
     }), { root: box });
     // Đáy đã lộ sẵn lúc scrollTop = 0 thì cuộn không đổi giao cắt, observer im — hỏi lại khi cuộn.
     let scrolled = false;
@@ -4086,7 +4115,7 @@ function teamSentinels() {
   }
   for (const k of ["subtasks", "decisions"]) {
     $(TEAM_MORE[k]).hidden = !TEAM[k + "_more"];
-    $(TEAM_MORE[k]).textContent = teamBusy[k] ? "Loading…" : "";
+    $(TEAM_MORE[k]).textContent = teamBusy[k] ? "Loading…" : TEAM_MORE_TXT[k];
   }
   watch();
 }
@@ -4102,39 +4131,60 @@ const teamEditing = () => {
 const TB_COLS = [["building", "Building", ["queued", "running", "fixing"]], ["verifying", "Verifying", ["verifying"]],
                  ["passed", "Passed", ["passed"]], ["failed", "Failed", ["failed", "cancelled"]]];
 
+const tbCol = (s) => TB_COLS.find(([, , sts]) => sts.includes(s.status))[0];
+let teamAt = new Map();   // id → cột ở lần dựng trước, để biết card nào vừa đổi cột
+
+function teamBoard() {
+  const show = teamView = TEAM.subtasks, c = TEAM.counts;
+  keepOpen($("team-board"), () => {
+    $("team-board").innerHTML = TB_COLS.map(([k, label]) => {
+      const cards = show.map((s, i) => [s, i]).filter(([s]) => tbCol(s) === k);
+      return `<div class="tb-col"><div class="tb-head"><span class="tb-dot ${k}"></span>${label}
+          <span class="n">${k === "failed" ? c.failed + c.cancelled : c[k]}</span></div>
+        ${cards.map(([s, i]) => stCard(s, i)).join("") || `<div class="tb-empty">None</div>`}</div>`;
+    }).join("");
+  });
+}
+
+// Card đổi cột thì trượt sang cột mới (View Transitions API); không có API, hoặc người dùng tắt chuyển
+// động, thì dựng lại như thường. teamBoard() đọc TEAM lúc chạy: lần dựng bị hoãn không đè bản mới hơn.
+function teamBoardMove() {
+  const moved = TEAM.subtasks.filter((s) => teamAt.has(s.id) && teamAt.get(s.id) !== tbCol(s)).map((s) => s.id);
+  teamAt = new Map(TEAM.subtasks.map((s) => [s.id, tbCol(s)]));
+  if (!moved.length || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return teamBoard();
+  const mark = (on) => moved.forEach((id) => {
+    const el = $("team-board").querySelector(`[data-st="${CSS.escape(id)}"]`);
+    if (el) el.style.viewTransitionName = on ? CSS.escape(id) : "";
+  });
+  mark(true);
+  const vt = document.startViewTransition(() => { teamBoard(); mark(true); });
+  vt.ready.catch(() => {});      // bị bỏ qua (tab ẩn, lần mới hơn): card vẫn được dựng, chỉ không trượt
+  vt.finished.finally(() => mark(false));
+}
+
 function teamRender() {
   if (!TEAM) return;
   if (!teamEditing()) teamForms();
-  const st = TEAM.stats, c = TEAM.counts;
-  $("team-stats").innerHTML = [
-    ["live", st.building, "working"],
-    ["live", st.verifying, "verifying"],
-    ["ok", st.passed_24h, "passed · 24 h"],
-    ["bad", st.failed_24h, "failed · 24 h"],
-    ["warn", st.sent_back_24h, "sent back to fix · 24 h"],
-  ].map(([c, v, l]) => `<span class="team-stat ${v ? c : ""}"><b>${v}</b>${l}</span>`).join("");
-
-  const show = TEAM.subtasks;
-  teamView = show;
-  keepOpen($("team-board"), () => {
-    $("team-board").innerHTML = TB_COLS.map(([k, label, sts]) => {
-      const cards = show.map((s, i) => [s, i]).filter(([s]) => sts.includes(s.status));
-      return `<div class="tb-col"><div class="tb-head"><span class="tb-dot ${k}"></span>${label}
-          <span class="n">${k === "failed" ? c.failed + c.cancelled : c[k]}</span></div>
-        ${cards.map(([s, i]) => stCard(s, i)).join("") || `<div class="tb-empty">${
-          k === "building" && !st.total ? "Nothing delegated yet. Ask a <b>director</b> agent for work, or use <b>Delegate a task</b>." : "None"}</div>`}</div>`;
-    }).join("");
-  });
+  const st = TEAM.stats;
+  $("team-stats").innerHTML = `<b>${st.sent_back_24h}</b> sent back to fix · 24 h`;
+  $("team-head").hidden = $("team-pipe").hidden = !st.total;
+  $("team-empty").hidden = !!st.total;
+  teamBoardMove();
+  drRefresh(TEAM.subtasks);
 
   const wf = TEAM.workflows || [];
   const defs = TEAM.workflow_defs || [];
   $("team-wf").hidden = !wf.length && !defs.length;
-  keepOpen($("team-wf-defs"), () => { $("team-wf-defs").innerHTML = defs.length ? `<div class="wf-sub">Defined</div>` + defs.map(wfDefCard).join("") : ""; });
-  keepOpen($("team-wf-runs"), () => { $("team-wf-runs").innerHTML = wf.map(wfCard).join("") + wfEmpty(wf); });
+  // Chưa giao việc nào: chỉ giữ phần dưới nào thật sự có nội dung (luật nhắn tin có nghĩa khi đã có agent).
+  $("team-log").hidden = !st.total && !TEAM.decisions.length;
+  $("team-rules").hidden = !st.total && !TEAM.directors.length;
+  $("team-main").hidden = $("team-wf").hidden && $("team-log").hidden && $("team-rules").hidden;
+  keepOpen($("team-wf-defs"), () => { $("team-wf-defs").innerHTML = defs.map(wfDefCard).join(""); });
+  keepOpen($("team-wf-runs"), () => { $("team-wf-runs").innerHTML = wf.map(wfCard).join("") || wfEmpty(); });
 
   keepOpen($("team-decisions"), () => {
     $("team-decisions").innerHTML = TEAM.decisions.map((d) => `<li data-st="d${d.id}">
-        <div class="when" title="${esc(d.ts)}">${esc(shortDateTime(d.ts).slice(5, 16))} · ${esc(d.session_name || "?")}${d.subtask_id ? ` · ${esc(d.subtask_id)}` : ""}</div>
+        <div class="when"><span class="st-age" data-since="${esc(d.ts)}" data-ago="1" title="${esc(shortDateTime(d.ts))}">${fmtAge(secsSince(d.ts))} ago</span> · ${esc(d.session_name || "?")}${d.subtask_id ? ` · ${esc(d.subtask_id)}` : ""}</div>
         <b>${esc(d.decision)}</b>
         ${d.reason ? `<div class="why">${esc(d.reason)}</div>` : ""}
         ${d.evidence ? `<details><summary>Evidence</summary><pre class="tm-pre">${esc(d.evidence)}</pre></details>` : ""}
@@ -4151,6 +4201,8 @@ function teamRender() {
   const np = TEAM.proposals.filter((p) => p.status === "pending").length;
   $("trs-props").textContent = np ? `${np} suggestion${np === 1 ? "" : "s"} to review` : "Reflect on failed runs";
   $("trs-props").classList.toggle("warn", !!np);
+  $("trs-sum").textContent = $(np ? "trs-props" : "trs-graph").textContent;
+  $("trs-sum").classList.toggle("warn", !!np);
   keepOpen($("team-proposals"), () => {
     $("team-proposals").innerHTML = TEAM.proposals.map((p, i) => `<div class="tp" data-st="p${p.id}">
       <div class="st-top">${badge(p.status, { pending: "b-amber", approved: "b-green", rejected: "b-gray" }[p.status])}
@@ -4158,14 +4210,14 @@ function teamRender() {
         <span class="hint">${esc(shortDateTime(p.created_at).slice(5, 16))}</span></div>
       ${p.rationale ? `<div>${esc(p.rationale)}</div>` : ""}
       <details${p.status === "pending" ? " open" : ""}><summary>Diff · ${esc(p.path)}</summary><pre>${diffHtml(p.diff)}</pre></details>
-      ${p.status === "pending" ? `<div class="st-acts"><button class="primary" onclick="teamDecide(${i}, true)">Approve and write</button>
+      ${p.status === "pending" ? `<div class="st-acts"><button class="secondary" onclick="teamDecide(${i}, true)">Approve and write</button>
         <button class="secondary" onclick="teamDecide(${i}, false)">Reject</button></div>` : ""}
     </div>`).join("") || `<span class="hint">No proposals yet.</span>`;
   });
 }
 
 function stStages(s) {
-  const at = { queued: 0, running: 1, fixing: 1, verifying: 2, passed: 4, failed: -1, cancelled: -2 }[s.status];
+  const at = { queued: -2, running: 1, fixing: 1, verifying: 2, passed: 4, failed: -1, cancelled: -2 }[s.status];
   if (at === -2) return ST_STAGES.map(() => "");
   if (at === -1) {     // hỏng ở đâu: có verifier rồi = hỏng ở khâu kiểm, chưa = hỏng lúc làm
     const k = s.verifier_id ? 2 : 1;
@@ -4178,78 +4230,129 @@ function stStages(s) {
 const stLines = (t, k) => String(t || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, k)
   .map((l) => esc(l).replace(/`([^`]+)`/g, "<code>$1</code>")).join("<br>");
 
-// sc = nơi card nằm: "t" tab Team (teamView), "i" panel của director (inspView). Nút gọi theo
-// (vị trí, nơi) để hai danh sách khác thứ tự không bấm nhầm việc của nhau.
+// "Opus 5.6" + "high → xhigh", và lời giải thích của server ("stepped up 1 level…") tách riêng cho tooltip.
+function stModel(s) {
+  const [effort, why] = (s.effort_line || "").replace(/^effort: /, "").split(" (");
+  return { line: [s.model && modelLabel(s.model), effort].filter(Boolean).join(" · "), why: (why || "").replace(/\)$/, "").replace("stepped up", "raised") };
+}
+const stAttempt = (s) => `Attempt ${Math.min(s.attempts + 1, s.max_attempts)} of ${s.max_attempts}`;
+const stBtn = (cls, fn, label, tip) => `<button class="${cls}" onclick="${fn}"${tip ? ` title="${tip}"` : ""}>${label}</button>`;
+const stCanDiff = (s) => s.branch && !s.discarded && !s.cleaned;
+const stWas = {};   // các khâu ở lần dựng trước, để khâu vừa xong đầy lên một lần
+
+// sc = nơi card nằm: "t" tab Team (teamView), "i" panel của director (inspView), "d" việc đang mở trong
+// drawer. Nút gọi theo (vị trí, nơi) để hai danh sách khác thứ tự không bấm nhầm việc của nhau.
+// Mặt card chỉ có thứ cần để lướt; mọi thứ khác nằm trong drawer (teamDetails).
 function stCard(s, i, sc = "t") {
   const v = s.verdict || {};
   const live = ST_ACTIVE.includes(s.status);
-  const stages = stStages(s);
+  const stages = stStages(s), was = stWas[sc + s.id];
+  stWas[sc + s.id] = stages;
   const lastLine = s.last ? `${EV_ICON[s.last.kind] || "·"} <span class="s" title="${esc(s.last.summary)}">${esc(s.last.summary)}</span>`
-    : `<span class="s">${live ? "starting…" : esc(s.reason || (s.status === "passed" ? "verified" : s.status))}</span>`;
+    : `<span class="s">${s.status === "queued" ? "Queued" : "starting…"}</span>`;
   const since = live ? s.created_at : s.ended_at || s.updated_at;
-  const where = s.branch ? `<span class="st-br" title="${esc(s.worktree)}">${esc(s.branch)}${s.discarded ? " · discarded" : ""}</span>`
-    : s.playbook === "investigate" || s.kind === "reflect" ? `<span class="st-br">read-only</span>`
-    : s.kind === "subagent" ? `<span class="st-br" title="The director's folder is not a git repo, so this sub-agent shared it">no worktree</span>` : "";
-  const multi = sc === "i" || !$("team-dir").hidden;
-  const attempt = live ? `Attempt ${s.attempts + 1} of ${s.max_attempts}`
-    : s.status === "failed" ? `${s.attempts} of ${s.max_attempts} attempts used`
-    : s.status === "passed" ? `Passed on attempt ${s.attempts + 1}` : "";
-  const btn = (cls, fn, label, tip) => `<button class="${cls}" onclick="${fn}"${tip ? ` title="${tip}"` : ""}>${label}</button>`;
-  const canDiff = s.branch && !s.discarded && !s.cleaned;
-  const primary = live ? btn("danger", `teamCancel(${i}, '${sc}')`, "Cancel")
-    : s.cleaned ? `<span class="st-br" title="Its branch was merged, so the worktree and branch were removed">merged · cleaned up</span>`
-    : s.status === "passed" && canDiff ? btn("secondary", `teamDiff(${i}, '${sc}')`, "Diff") : "";
-  const sec = [
-    s.session_id && btn("st-sec", `teamRun(${i}, 'b', '${sc}')`, "Builder run", "Open the builder's latest run"),
-    s.verifier_id && btn("st-sec", `teamRun(${i}, 'v', '${sc}')`, "Verifier run", "Open the verifier's latest run"),
-    canDiff && !(s.status === "passed") && btn("st-sec", `teamDiff(${i}, '${sc}')`, "Diff"),
-    s.status === "passed" && canDiff && btn("st-sec", `teamCopyMerge(${i}, '${sc}')`, "Copy merge", "Copy the merge command"),
-    !live && s.worktree && !s.discarded && !s.cleaned && btn("st-sec", `teamDiscard(${i}, '${sc}')`, "Discard", "Remove the worktree and delete its branch"),
-  ].filter(Boolean).join("");
+  const m = stModel(s);
+  const main = live ? stBtn("danger", `teamCancel(${i}, '${sc}')`, "Cancel")
+    : s.status === "passed" && stCanDiff(s) ? stBtn("secondary", `teamDiff(${i}, '${sc}')`, "Diff") : "";
+  const state = s.status === "cancelled" ? "cancelled" : s.cleaned ? "merged" : s.discarded ? "discarded" : "";
   return `<article class="st-card s-${esc(s.status)}" data-st="${esc(s.id)}">
     <div class="st-top">${sc === "i" ? badge(esc(s.status), ST_BADGE[s.status]) : ""}
-      <span class="st-chip">${esc(s.kind === "handoff" ? "handoff" : s.playbook)}</span>
-      ${multi && sc !== "i" && s.director_name ? `<span class="st-who" title="Reports to">${esc(s.director_name)}</span>` : ""}
-      ${where}</div>
+      <span class="st-chip">${esc(s.kind === "handoff" ? "handoff" : s.playbook)}</span></div>
     <div class="st-title">${esc(s.title || s.brief.split("\n")[0] || s.id)}</div>
-    ${live || s.status === "cancelled" ? `<div class="st-live" id="${sc}stl-${i}">${lastLine}</div>` : ""}
-    ${live ? `<div class="st-prog" title="${ST_STAGES.map((l, j) => l + (stages[j] === "now" ? " (now)" : "")).join(" → ")}">${
-      stages.map((c) => `<span class="${c}"></span>`).join("")}</div>` : ""}
+    ${live ? `<div class="st-live" id="${sc}stl-${i}">${lastLine}</div>
+    <div class="st-prog" title="${ST_STAGES.map((l, j) => l + (stages[j] === "now" ? " (now)" : "")).join(" → ")}">${
+      stages.map((c, j) => `<span class="${c}${c === "done" && was && was[j] !== "done" ? " fill" : ""}"></span>`).join("")}</div>` : ""}
     ${s.status === "verifying" && s.done_when ? `<div class="st-box"><div>Done means</div><p>${stLines(s.done_when, 2)}</p></div>` : ""}
     ${s.status === "failed" && (v.findings || v.evidence || s.reason) ? `<div class="st-box bad"><div>${v.verdict ? "Verifier found" : "Stopped"}</div>
         <p>${stLines(v.findings || v.evidence || s.reason, 3)}</p></div>` : ""}
-    ${s.status === "passed" && v.verdict === "PASS" ? `<div class="st-ok">Verified${v.sha ? ` at <code>${esc(v.sha.slice(0, 7))}</code>` : ""}</div>
-        <div class="st-note">Director notified${canDiff ? " · waiting to merge" : ""}</div>` : ""}
-    ${s.effort_line ? `<div class="st-note">${esc(`${s.model ? modelLabel(s.model) + " · " : ""}${s.effort_line}`)}</div>` : ""}
-    <div class="st-meta"><span>${s.status === "cancelled" && sc !== "i" ? badge("cancelled", "b-gray") : attempt}</span>
-      <span class="st-age" data-since="${esc(since)}"${live ? ` title="Running for"` : ` data-ago="1" title="Finished"`}>${since ? fmtAge(secsSince(since)) + (live ? "" : " ago") : ""}</span></div>
-    <div class="st-acts">${primary}<details><summary>Details</summary><div>
-      ${sec ? `<div class="st-acts">${sec}</div>` : ""}
-      <div class="hint">${esc(s.session_name || "—")}${s.model ? " · " + esc(s.model) : ""}${s.verifier_name ? ` · verifier ${esc(s.verifier_name)}` : ""}
-        · ${s.runs} run${s.runs === 1 ? "" : "s"} · ${(s.tokens || 0).toLocaleString()} tokens${s.worktree ? ` · ${esc(s.worktree)}` : ""}</div>
-      <pre>${esc(s.brief)}</pre>
-      ${s.done_when ? `<pre>Done means:\n${esc(s.done_when)}</pre>` : ""}
-      ${v.verdict ? `<pre>Verifier: ${esc(v.verdict)}${v.sha ? " at " + esc(v.sha.slice(0, 10)) : ""}\n\n${
-        esc([v.findings, v.evidence].filter(Boolean).join("\n\n— evidence —\n"))}</pre>` : ""}
-      ${s.report ? `<pre>Builder's report:\n${esc(s.report)}</pre>` : ""}
-    </div></details></div></article>`;
+    ${m.line ? `<div class="st-line"${m.why ? ` title="Effort ${esc(m.why)}"` : ""}>${esc(m.line)}</div>` : ""}
+    <div class="st-line">${stAttempt(s)}${since ? ` · <span class="st-age" data-since="${esc(since)}"${
+      live ? ` title="Running for"` : ` data-ago="1" title="Finished"`}>${fmtAge(secsSince(since))}${live ? "" : " ago"}</span>` : ""}</div>
+    <div class="st-acts">${main}<button class="secondary st-details" onclick="teamDetails(${i}, '${sc}')" aria-controls="drawer">Details</button>${
+      state && !(sc === "i" && state === s.status) ? `<span class="st-state">${state}</span>` : ""}</div></article>`;
+}
+
+// ── Chi tiết một việc, trong drawer bên phải ────────────────────────────────
+// Mở từ card: drSt giữ chính việc đó (không phải vị trí), nên danh sách đổi thứ tự dưới drawer thì các
+// nút Diff / Discard vẫn trỏ đúng việc.
+function drFrom(s, sc) {
+  if (sc !== "d") drSc = sc;
+  drSt = s; drShow = false;
+  $("dr-back").hidden = sc !== "d";
+  return ++drSeq;
+}
+
+function teamDetails(i, sc) {
+  const s = stOf(i, sc);
+  if (!s) return;
+  drFrom(s, sc);
+  drShow = true; drHtml = "";
+  $("dr-back").hidden = true;
+  openRunId = null;
+  drRender();
+  $("dr-body").scrollTop = 0;
+  $("drawer").classList.add("open");
+  $("drawer-overlay").classList.add("open");
+  $("drawer").focus({ preventScroll: true });
+}
+window.teamDetails = teamDetails;
+
+// Việc đang mở vừa có bản mới: cập nhật tại chỗ, chỉ dựng lại khi có gì khác (giữ chỗ cuộn, vùng bôi đen).
+function drRefresh(list) {
+  const s = drSt && list.find((x) => x.id === drSt.id);
+  if (!s) return;
+  drSt = s;
+  if (drShow) drRender();
+}
+
+function drRender() {
+  const s = drSt, v = s.verdict || {}, m = stModel(s), live = ST_ACTIVE.includes(s.status);
+  const acts = [
+    s.session_id && stBtn("secondary", "teamRun('b')", "Builder run", "Open the builder's latest run"),
+    s.verifier_id && stBtn("secondary", "teamRun('v')", "Verifier run", "Open the verifier's latest run"),
+    stCanDiff(s) && stBtn("secondary", "teamDiff(0, 'd')", "Diff"),
+    s.status === "passed" && stCanDiff(s) && stBtn("secondary", "teamCopyMerge(0, 'd')", "Copy merge", "Copy the merge command"),
+    !live && s.worktree && !s.discarded && !s.cleaned
+      && stBtn("secondary", "teamDiscard(0, 'd')", "Discard", "Remove the worktree and delete its branch"),
+  ].filter(Boolean).join("");
+  const facts = [
+    ["Result", s.status === "passed" ? ["Director notified", s.cleaned ? "merged · cleaned up"
+      : s.discarded ? "discarded, worktree and branch removed" : stCanDiff(s) && "waiting to merge"].filter(Boolean).join(" · ") : s.reason],
+    ["Branch", s.branch ? s.branch + (s.discarded ? " (discarded)" : "") : s.status === "queued" ? "" : s.playbook === "investigate" ? "none, read-only"
+      : s.kind === "subagent" ? "no worktree: the director's folder is not a git repository" : ""],
+    [v.verdict === "PASS" ? "Verified commit" : "Checked commit", v.sha],
+    ["Model", m.line + (m.why ? ` (${m.why})` : "")],
+    ["Attempt", stAttempt(s).replace("Attempt ", "")],
+    ["Reports to", s.director_name],
+    ["Builder", s.session_name],
+    ["Verifier", s.verifier_name],
+    ["Runs", `${s.runs} · ${(s.tokens || 0).toLocaleString()} tokens`],
+    ["Folder", s.worktree],
+  ].filter(([, t]) => t).map(([k, t]) => `<dt>${k}</dt><dd>${esc(t)}</dd>`).join("");
+  const sec = (h, t) => t ? `<section class="dr-sec"><h4>${h}</h4><pre>${esc(t)}</pre></section>` : "";
+  const html = `${acts ? `<div class="dr-acts">${acts}</div>` : ""}<dl class="dr-facts">${facts}</dl>`
+    + sec("Brief", s.brief) + sec("Done means", s.done_when)
+    + sec(`Verifier result${v.verdict ? ` · ${esc(v.verdict)}` : ""}`, [v.findings, v.evidence && (v.findings ? "Evidence:\n" : "") + v.evidence].filter(Boolean).join("\n\n"))
+    + sec("Builder's report", s.report);
+  $("dr-title").textContent = s.title || s.id;
+  $("dr-badge").innerHTML = badge(esc(s.status), ST_BADGE[s.status]);
+  if (html !== drHtml) $("dr-body").innerHTML = drHtml = html;
 }
 
 // A workflow run: name, job, status, director, its steps in order (the current one highlighted; a step
 // with a report opens to show it) and, while it runs, a Stop button.
 const WF_BADGE = { running: "b-blue", done: "b-green", stopped: "b-red", cancelled: "b-gray" };
-// A chosen status with no run of its own says so (a running run is always listed above and does not count).
-function wfEmpty(wf) {
+// Only when nothing at all is listed: a running run is always shown, so "No done runs" next to it reads as a bug.
+function wfEmpty() {
   const v = $("wf-filter").value;
-  return (v === "all" ? wf.length : wf.some((r) => r.status === v)) ? ""
-    : `<div class="hint wf-none">No ${v === "all" ? "" : esc(v) + " "}runs</div>`;
+  return `<div class="hint wf-none">No ${v === "all" ? "" : esc(v) + " "}runs</div>`;
 }
 function wfCard(r, i) {
   const steps = r.steps.map((p, k) => {
     const head = `<span class="wf-head"><b>${esc(p.role)}</b><span class="hint">${esc(p.job)}</span></span>`;
     return `<li class="wf-step s-${esc(p.state)}"${p.state === "current" ? ` aria-current="step"` : ""}>${
       p.report ? `<details><summary>${head}</summary><pre>${esc(p.report)}</pre></details>` : `<div>${head}</div>`}${
-      p.session_id ? `<div class="st-acts"><button class="st-sec" onclick="teamWfRun(${i}, ${k})" title="Open this role's latest run">Run</button></div>` : ""}</li>`;
+      p.session_id ? `<div class="st-acts"><button class="secondary" onclick="teamWfRun(${i}, ${k})" title="Open this role's latest run">Run</button></div>` : ""}</li>`;
   }).join("");
   const since = r.status === "running" ? r.created_at : r.ended_at || r.created_at;
   return `<article class="st-card wf-${esc(r.status)}" data-st="${esc(r.id)}">
@@ -4257,14 +4360,15 @@ function wfCard(r, i) {
       ${r.director_name ? `<span class="st-who" title="Director">${esc(r.director_name)}</span>` : ""}</div>
     <details class="wf-job"><summary><span class="st-title">${esc(r.job)}</span></summary><pre>${esc(r.job)}</pre></details>
     ${r.reason ? `<div class="st-box ${r.status === "stopped" ? "bad" : ""}"><div>${r.status === "stopped" ? "Stopped" : "Reason"}</div><p>${esc(r.reason)}</p></div>` : ""}
-    <ol class="wf-steps">${steps}</ol>
-    <div class="st-meta"><span class="st-age" data-since="${esc(since)}"${r.status === "running" ? "" : ` data-ago="1"`}>${
+    ${r.status === "running" ? `<ol class="wf-steps">${steps}</ol>`
+      : `<details><summary>${r.steps.length} role${r.steps.length === 1 ? "" : "s"}</summary><ol class="wf-steps">${steps}</ol></details>`}
+    <div class="st-acts">${r.status === "running" ? `<button class="danger" onclick="teamWfStop(${i})">Stop</button>` : ""}
+      <span class="st-state st-age" data-since="${esc(since)}"${r.status === "running" ? "" : ` data-ago="1"`}>${
       since ? fmtAge(secsSince(since)) + (r.status === "running" ? "" : " ago") : ""}</span></div>
-    ${r.status === "running" ? `<div class="st-acts"><button class="danger" onclick="teamWfStop(${i})">Stop</button></div>` : ""}
   </article>`;
 }
 
-// A saved workflow (read-only): roles in order with job and tool chips; a role's playbook loads on first open
+// A saved workflow (read-only), one line that opens to its roles in order with job and tool chips; a role's playbook loads on first open
 // and is cached, so the periodic rebuild can show it again without a request.
 const WF_PB = {};
 const wfKey = (d) => d.director_id + "/" + d.name + "@" + d.updated_at;
@@ -4277,10 +4381,10 @@ function wfDefCard(d) {
         <pre>${esc((WF_PB[wfKey(d)] || [])[k] ?? "Loading…")}</pre></details></li>`).join("");
   return `<article class="st-card wf-def" data-st="${esc("def:" + d.director_id + "/" + d.name)}"
       data-dir="${esc(d.director_id)}" data-name="${esc(d.name)}" data-key="${esc(wfKey(d))}">
-    <div class="st-top">${d.running ? badge("running", "b-blue") : ""}<span class="st-chip">${esc(d.name)}</span>
-      <span class="st-who" title="Director">${esc(d.director_name)}</span></div>
-    ${d.purpose ? `<div class="st-title">${esc(d.purpose)}</div>` : ""}
-    <ol class="wf-steps">${steps}</ol></article>`;
+    <details><summary>${d.running ? badge("running", "b-blue") : badge("idle", "b-gray")}<b>${esc(d.name)}</b>
+      <span class="wf-purpose">${esc(d.purpose)}</span></summary>
+      <p class="hint">Director: ${esc(d.director_name)}</p>
+      <ol class="wf-steps">${steps}</ol></details></article>`;
 }
 
 async function wfPlaybook(el) {
@@ -4308,12 +4412,13 @@ function teamWfRun(i, k) {
 }
 window.teamWfRun = teamWfRun;
 
+// Mỗi dòng là một khối riêng: khối nối bằng "\n" trong <pre> đẻ ra một dòng trống sau mỗi dòng có màu.
 function diffHtml(text) {
-  return String(text || "").split("\n").map((l) => {
-    const cls = l.startsWith("+++") || l.startsWith("---") ? "" : l.startsWith("+") ? "df-add"
-      : l.startsWith("-") ? "df-del" : l.startsWith("@@") ? "df-hunk" : "";
-    return cls ? `<span class="${cls}">${esc(l)}</span>` : esc(l);
-  }).join("\n");
+  return !text ? "" : String(text).replace(/\n$/, "").split("\n").map((l) => {
+    const cls = l.startsWith("+++") || l.startsWith("---") ? "" : l.startsWith("+") ? " df-add"
+      : l.startsWith("-") ? " df-del" : l.startsWith("@@") ? " df-hunk" : "";
+    return `<span class="df-l${cls}">${esc(l) || " "}</span>`;
+  }).join("");
 }
 
 // Select của Delegate / Graph / Reflect / Models: dựng lại từ dữ liệu mới nhưng GIỮ lựa chọn.
@@ -4378,17 +4483,20 @@ async function teamDo(path, body, msgId) {
   }
 }
 
-const stOf = (i, sc) => (sc === "i" ? inspView : teamView)[i];
+const stOf = (i, sc) => sc === "d" ? drSt : (sc === "i" ? inspView : teamView)[i];
 
-function teamRun(i, which, sc) {
-  const s = stOf(i, sc);
-  if (s) openSessionRun(which === "v" ? s.verifier_id : s.session_id);
+function teamRun(which) {
+  if (!drSt) return;
+  const s = drSt;
+  drFrom(s, "d");
+  openSessionRun(which === "v" ? s.verifier_id : s.session_id);
 }
 window.teamRun = teamRun;
 
 async function teamDiff(i, sc) {
   const s = stOf(i, sc);
   if (!s) return;
+  const my = drFrom(s, sc);
   openRunId = null;
   $("dr-title").textContent = `Diff · ${s.title || s.id} · ${s.branch}`;
   $("dr-badge").innerHTML = badge(esc(s.status), ST_BADGE[s.status]);
@@ -4397,9 +4505,10 @@ async function teamDiff(i, sc) {
   $("drawer-overlay").classList.add("open");
   try {
     const d = await api(`/api/team/subtasks/${encodeURIComponent(s.id)}/diff`);
+    if (my !== drSeq) return;
     $("dr-body").innerHTML = `<pre class="tm-pre">${esc(d.stat || "")}</pre>
       <pre class="tm-pre" style="max-height:none">${diffHtml(d.diff) || "No changes."}</pre>`;
-  } catch (e) { $("dr-body").innerHTML = `<div class="empty">${esc(e)}</div>`; }
+  } catch (e) { if (my === drSeq) $("dr-body").innerHTML = `<div class="empty">${esc(e)}</div>`; }
 }
 window.teamDiff = teamDiff;
 
