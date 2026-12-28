@@ -726,6 +726,10 @@ if not re.search(r'aria-label="[^\n]*\$\{running \? `, \$\{running\} running`', 
 check("the window list badges agents with running sub-agents", gaps,
       "badge from subtasks.active, also in the row's accessible name")
 
+check("the inspector Overview has no Session or Tools row",
+      set(re.findall(r"<span>(?:Session|Tools)</span>", JS)),
+      "users never set these values and cannot read them")
+
 # Needs you shows the server's calendar day by default; older rows sit behind a toggle that survives re-render.
 gaps = set()
 import subprocess
