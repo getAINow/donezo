@@ -5171,6 +5171,23 @@ async def process_signal(signal):
     return r
 
 
+@contextlib.asynccontextmanager
+async def _run_slot(typed_instead):
+    """Giữ một slot run nền trong thân `async with`, TRỪ KHI typed_instead() đúng: terminal đang mở nhận
+    signal, gõ vào nó không mở run nào. Đang xếp hàng mà terminal mở ra thì thôi chờ. Không await giữa
+    lần hỏi typed_instead() cuối và thân → thân thấy đúng cái sổ _WRITERS đã hỏi ở đây."""
+    slot = None
+    try:
+        if not typed_instead():
+            slot = asyncio.ensure_future(_semaphore.acquire())   # một lần xếp hàng, giữ nguyên chỗ
+        while slot and not slot.done() and not typed_instead():
+            await asyncio.wait({slot}, timeout=1)
+        yield
+    finally:
+        if slot and not slot.cancel():   # cancel() False = đã giành được slot
+            _semaphore.release()
+
+
 async def _process_signal_locked(signal):
     global _semaphore
     if _semaphore is None:
@@ -5191,9 +5208,14 @@ async def _process_signal_locked(signal):
 
     # Thứ tự khóa: lock SESSION trước (chờ agent bận không tốn slot), semaphore sau —
     # slot chỉ bị giữ bởi run đang chạy thật, agent rảnh không bao giờ bị đói slot
-    # vì hàng đợi của 1 agent bận.
+    # vì hàng đợi của 1 agent bận. Gõ vào terminal đang mở (có hook) thì không cần slot: _run_slot.
+    dry = bool(signal.get("dry_run"))
+
+    def typed_instead():
+        return not (dry or DRY_RUN) and (_WRITERS.get(target["id"]) or {}).get("hooks")
+
     async with _lock_for(target["id"]):
-        async with _semaphore:
+        async with _run_slot(typed_instead):
             # Kiểm tra lại sau khi có lock (trạng thái có thể đổi trong lúc chờ)
             target = get_session(target["id"])
             if target["status"] in ("paused", "stopped"):
@@ -5214,7 +5236,6 @@ async def _process_signal_locked(signal):
                          "session": target["id"], "reason": reason, "workspace_id": wsid})
                 return {"signal": signal["id"], "status": "blocked", "reason": reason}
 
-            dry = bool(signal.get("dry_run"))
             w = _WRITERS.get(target["id"])
             if w and not (dry or DRY_RUN) and not w["hooks"]:
                 # Terminal không báo lượt: chờ nó rảnh là chờ mãi. Như khoá cũ của trình duyệt, nhưng ở
