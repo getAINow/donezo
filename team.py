@@ -64,6 +64,9 @@ LEARN_WINDOW = 5       # learned start: nhìn bấy nhiêu việc xong gần nh�
 LEARN_STEPPED = 2      # …bấy nhiêu việc trong đó phải nâng effort thì việc mới bắt đầu cao hơn
 MAX_ATTEMPTS = max(1, int(os.environ.get("ORCH_SUBTASK_MAX_ATTEMPTS", "3")))
 MAX_ACTIVE = max(1, int(os.environ.get("ORCH_SUBAGENTS_MAX", "4")))
+# Finished this many days ago → the sweep deletes its sessions' CLI transcripts. 0 or less = never.
+TRANSCRIPT_DAYS = int(os.environ.get("ORCH_SUBAGENT_TRANSCRIPT_DAYS", "7"))
+TRANSCRIPT_ROLES = ("subagent", "verifier", "reflect")     # never a workflow 'role' session
 ACTIVE = ("queued", "running", "verifying", "fixing")
 REPORT_MAX = 6000      # báo cáo cuối của sub-agent giữ lại bấy nhiêu ký tự
 DIFF_MAX = 200_000
@@ -181,6 +184,8 @@ def migrate(conn):
                      ("effort_start", "TEXT NOT NULL DEFAULT ''"), ("effort", "TEXT NOT NULL DEFAULT ''"),
                      # cleaned: sweep_merged gỡ worktree + nhánh vì đã merge (discarded = người dùng bỏ)
                      ("cleaned", "INTEGER NOT NULL DEFAULT 0"),
+                     # transcripts_gone: sweep_transcripts is done with this task's CLI transcripts
+                     ("transcripts_gone", "INTEGER NOT NULL DEFAULT 0"),
                      # tools: '' = không giới hạn; việc của một vai workflow = JSON {"tools": tools của
                      # bước, "cwd": thư mục của vai (worktree của run), "mcp": thư mục director có
                      # MCP theo thư mục} — verifier dựng sau khi bước đã xong vẫn đọc được
@@ -512,13 +517,93 @@ def sweep_merged():
     return done
 
 
+_transcript_lock = threading.Lock()
+
+
+def _drop_transcripts(own):
+    """Delete the CLI transcripts of one sub-task's own team sessions (ids). Returns (files, bytes, errors, held);
+    held = one is still in use, so the task is looked at again on a later sweep."""
+    so = _so()
+    files, size, errors, held = 0, 0, [], False
+    q = ",".join("?" * len(own))
+    for sid in own:
+        # Only the session's own id. resume_id is a conversation the USER pinned: not the team's to delete.
+        if (sid in so._WRITERS or sid in so.ACTIVE_PROCS
+                or _row(f"SELECT 1 FROM sessions WHERE resume_id = ? AND id NOT IN ({q})", (sid, *own))):
+            held = True
+            continue
+        for cli in so.TERMINAL_CLIS:       # older team sessions could run on agy
+            root = so.AGY_CONVERSATIONS_DIR if cli == "agy" else so.CLAUDE_PROJECTS_DIR
+            try:
+                path = so._transcript_path(sid, cli)
+                if not path or not path.resolve().is_relative_to(root.resolve()):
+                    continue               # already gone, or a link out of the CLI's folder: not ours
+                n = path.stat().st_size
+                res = so._delete_transcript(sid, cli, path)
+            except OSError as e:
+                res = {"error": str(e)}
+            if res.get("error"):
+                errors.append(res["error"])
+            else:
+                files, size = files + 1, size + n
+    return files, size, errors, held
+
+
+def sweep_transcripts():
+    """Delete the CLI transcripts of sub-tasks that finished more than TRANSCRIPT_DAYS ago. Every row in
+    the DB stays (report, verdict, runs). Returns the ids of the sub-tasks it is done with."""
+    if TRANSCRIPT_DAYS <= 0 or not _transcript_lock.acquire(blocking=False):
+        return []
+    done, files, size, errors = [], 0, 0, []
+    try:
+        due = _rows(f"SELECT id FROM subtasks WHERE transcripts_gone = 0 AND ended_at != '' AND ended_at < ? "
+                    f"AND status NOT IN ({','.join('?' * len(ACTIVE))})", (_ago(24 * TRANSCRIPT_DAYS), *ACTIVE))
+        own = {}                           # sub-<id>: every session of that task, all its verifiers included
+        if due:
+            for s in _rows("SELECT id, name FROM sessions WHERE team_role IN (?, ?, ?)", TRANSCRIPT_ROLES):
+                own.setdefault(s["name"].rsplit("-", 1)[0], []).append(s["id"])
+        for st in due:
+            n, b, errs, held = _drop_transcripts(own.get(f"sub-{st['id'][3:]}", []))
+            files, size, errors = files + n, size + b, errors + errs
+            if not errs and not held:
+                # Not _update: the task did not change, so no new updated_at and no event.
+                _exec("UPDATE subtasks SET transcripts_gone = 1 WHERE id = ?", (st["id"],))
+                done.append(st["id"])
+    except Exception as e:  # noqa: BLE001 — a background sweep must not kill the loop that calls it
+        errors.append(repr(e))
+    finally:
+        _transcript_lock.release()
+    if files or errors:
+        print(f"[team] deleted {files} transcript(s), {size / 2**20:.0f} MB, of sub-agents that finished over "
+              f"{TRANSCRIPT_DAYS} days ago"
+              + (f"; {len(errors)} failed, next sweep retries: {errors[0]}" if errors else ""), flush=True)
+    return done
+
+
+def gone_note(session):
+    """What to tell someone who opens a team session whose conversation is gone: the terminal then
+    starts an EMPTY one under the same id (_cli_open_argv). '' = nothing to say."""
+    so = _so()
+    if session.get("team_role") not in TRANSCRIPT_ROLES:
+        return ""
+    if so._cli_knows_session(so.resume_target(session), so.engine_name_of_session(session)):
+        return ""
+    return ("This sub-agent's old conversation was deleted (that happens some days after it finishes). "
+            "What opens here is a new, empty conversation. Its report and verdict are on the Team tab.")
+
+
+def _sweep():
+    sweep_merged()
+    sweep_transcripts()
+
+
 def sweep_soon():
-    """Quét nền, git chạy ngoài event loop. Không có loop (gọi từ thread) → bỏ, lượt định kỳ bắt."""
+    """Quét nền, git và file chạy ngoài event loop. Không có loop (gọi từ thread) → bỏ, lượt định kỳ bắt."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         return
-    _spawn_bg(asyncio.to_thread(sweep_merged))
+    _spawn_bg(asyncio.to_thread(_sweep))
 
 
 def _drop_skill(cwd, name):
