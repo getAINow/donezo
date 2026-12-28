@@ -349,8 +349,8 @@ check("Ctrl+K opens the palette from anywhere, even a terminal", gaps,
 # 16 · Hàng trong danh sách cửa sổ hiện cửa sổ đó qua focusNode; ghim cửa sổ đã bỏ hẳn. Regex chỉ bắt tên
 # của tính năng đó: ghim HỘI THOẠI (resume_id, biến `pinned` trong danh sách phiên) dùng chữ khác.
 gaps = set(re.findall(r'pinWindow|unpinWindow|applyPin|pinnedNid|rzw|\.pinned\b|"pinned"', JS + HTML))
-if not re.search(r'''class="win-row[^>]*onclick="focusNode\('\$\{esc\(w\.nid\)\}'\)"''', JS):
-    gaps.add("the window-list row's onclick must be focusNode(w.nid)")
+if not re.search(r'''class="win-row[^>]*onclick="focusNode\('\$\{esc\(nid\)\}'\)"''', JS):
+    gaps.add("the window-list row's onclick must be focusNode(nid)")
 if 'aria-current' not in JS or 'id="win-list"' not in HTML:
     gaps.add("#win-list rows mark the selected one with aria-current")
 check("window-list rows show the window, window pinning stays gone", gaps,
@@ -719,7 +719,7 @@ check("the right column collapses to a status-dot rail and remembers it", gaps,
 
 gaps = set()
 wl = fn("renderWinList")
-if "s?.subtasks?.active" not in wl or 'class="win-run"' not in wl or "${running} running</span>" not in wl:
+if "s.subtasks?.active" not in wl or 'class="win-run"' not in wl or "${running} running</span>" not in wl:
     gaps.add("renderWinList must render the .win-run badge from s.subtasks.active")
 if not re.search(r'aria-label="[^\n]*\$\{running \? `, \$\{running\} running`', wl):
     gaps.add("the row's aria-label must include the running text")
@@ -868,10 +868,12 @@ check("closing the tab asks only when a terminal or typed text would be lost", g
 # The "older playbook" mark: a sibling of the row button that opens the Update playbook preview.
 gaps = set()
 wl = fn("renderWinList")
-if "!s?.playbook_outdated" not in wl:
+if "!s.playbook_outdated" not in wl:
     gaps.add("renderWinList must show the mark only when s.playbook_outdated")
-if not re.search(r'''\$\{row\}<button class="icon-btn on win-up"[\s\S]*?onclick="pbOpen\('\$\{esc\(s\.id\)\}', this\.dataset\.name\)"''', wl):
-    gaps.add("the mark is its own button after the row (never nested) and calls pbOpen")
+if not re.search(r'''<button class="icon-btn on win-up"[\s\S]*?onclick="pbOpen\('\$\{esc\(s\.id\)\}', this\.dataset\.name\)"''', wl):
+    gaps.add("the mark is its own button and calls pbOpen")
+if "${row}${side}${up}</div>" not in wl:
+    gaps.add("the mark and companions sit after the row button, never nested in it")
 if 'title="${tip}" aria-label="${tip}"' not in wl or "older than its template. Click to review the update." not in wl:
     gaps.add("the mark needs the tooltip and aria-label text")
 if "refreshAll()" not in JS[JS.index("async function pbApply("):JS.index("function pbClose(")]:
@@ -880,6 +882,22 @@ if ".side-collapsed .icon-btn.win-up" not in HTML:
     gaps.add("the mark needs its collapsed-rail position")
 check("the window list marks agents whose playbook is outdated", gaps,
       "playbook_outdated -> mark -> Update playbook preview")
+
+# One agent = one line: an open editor/folder is an icon button beside the agent's row, not a row.
+gaps = set()
+wl = fn("renderWinList")
+if 'class="icon-btn win-comp" data-nid="${esc(c.nid)}"' not in wl or "onclick=\"focusNode('${esc(c.nid)}')\"" not in wl:
+    gaps.add("each open companion is an icon button with data-nid that goes through focusNode")
+if 'aria-label="${c.kind} of ${esc(s.name)}"' not in wl or 'title="${c.kind} of ${esc(s.name)}' not in wl:
+    gaps.add("the companion button needs a title and aria-label naming the agent")
+if 'querySelectorAll(".win-row, .win-comp")' not in fn("markSelection"):
+    gaps.add("markSelection must mark the selected companion button")
+if re.search(r'name: "(editor|folder)"|win-row\.ed|class="win-row\$', JS + HTML):
+    gaps.add("editor/folder must not render as rows of their own")
+if not re.search(r"\.side-collapsed \.ag-side :is\([^)]*\.win-comp", HTML):
+    gaps.add("the collapsed rail hides the companion buttons")
+check("the window list keeps one line per agent, editor and folder as icons", gaps,
+      "companions are .win-comp buttons inside the agent's .win-item")
 
 if fails:
     print("\n" + "\n\n".join(fails))

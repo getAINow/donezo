@@ -1201,24 +1201,17 @@ function cvSave(patch) {
   try { localStorage.setItem(cvStoreKey(), JSON.stringify(st)); } catch { /* full/private mode */ }
 }
 
-// Mọi "cửa sổ" của workspace này: terminal của từng session + card editor/thư mục đang mở, xếp theo
-// NHÓM: terminal của session rồi ngay sau là editor/thư mục của chính nó.
+// Mọi "cửa sổ" của workspace này, mỗi agent một phần tử: terminal của session, kèm `comps` là
+// editor/thư mục đang mở của chính nó (vẽ thành nút icon trên cùng dòng).
 function winList() {
-  const sessions = cvLast.sessions || [];
   const openF = folderMap();
-  const out = [];
-  for (const s of sessions) {
-    out.push({ nid: "s:" + s.id, kind: "Terminal", icon: ic("terminal", "sm"), head: true, s,
-               name: s.name, sub: s.cwd || "" });
-    for (const c of editorCards)
-      if (c.session === s.id)
-        out.push({ nid: "editor:" + c.session, kind: "Editor", icon: ic("edit", "sm"), ed: true,
-                   name: "editor", sub: c.cwd || "" });
+  return (cvLast.sessions || []).map((s) => {
+    const comps = editorCards.filter((c) => c.session === s.id)
+      .map((c) => ({ nid: "editor:" + s.id, kind: "Editor", icon: "edit", sub: c.cwd || "" }));
     if (openF[s.id] !== undefined)
-      out.push({ nid: "folder:" + s.id, kind: "Folder", icon: ic("folder", "sm"), ed: true,
-                 name: "folder", sub: s.cwd || "" });
-  }
-  return out;
+      comps.push({ nid: "folder:" + s.id, kind: "Folder", icon: "folder", sub: s.cwd || "" });
+    return { nid: "s:" + s.id, s, comps };
+  });
 }
 
 // Danh sách cửa sổ ở cột phải. Hàng là <button> (Tab tới được, Enter là bấm); highlight do
@@ -1232,22 +1225,24 @@ function renderWinList() {
     return;
   }
   const needs = needsYou(cvLast.signals);
-  box.innerHTML = list.map((w) => {
-    const s = w.s;
-    const running = s?.subtasks?.active || 0;
-    const extra = !s ? "" : (needs.has(s.id) ? `<span class="needs-badge" title="A message waits for your approval">needs you</span>` : "")
+  box.innerHTML = list.map(({ nid, s, comps }) => {
+    const running = s.subtasks?.active || 0;
+    const extra = (needs.has(s.id) ? `<span class="needs-badge" title="A message waits for your approval">needs you</span>` : "")
       + (running ? `<span class="win-run" title="${running} sub-agent${running > 1 ? "s" : ""} running">${running} running</span>` : "")
       + (s.term_queue ? `<span class="win-q" title="Signals waiting for the open terminal">${s.term_queue} message${s.term_queue > 1 ? "s" : ""} waiting</span>` : "");
-    const row = `<button class="win-row${w.ed ? " ed" : ""}" data-nid="${esc(w.nid)}"
-      onclick="focusNode('${esc(w.nid)}')" title="${esc(w.name)} · ${esc(w.kind)}${w.sub ? " · " + esc(w.sub) : ""}"
-      ${s ? `aria-label="${esc(w.name)}${needs.has(s.id) ? ", needs you" : ""}${running ? `, ${running} running` : ""}"` : ""}>
-      ${s ? `<span class="status-dot dot-${esc(s.status)}"></span>` : w.icon}
-      <span class="win-name">${esc(w.name)}</span>${extra}</button>`;
-    if (!s?.playbook_outdated) return row;
-    // A sibling, not a child: a button cannot hold a button, and its click must not select the row.
+    const row = `<button class="win-row" data-nid="${esc(nid)}"
+      onclick="focusNode('${esc(nid)}')" title="${esc(s.name)} · Terminal${s.cwd ? " · " + esc(s.cwd) : ""}"
+      aria-label="${esc(s.name)}${needs.has(s.id) ? ", needs you" : ""}${running ? `, ${running} running` : ""}">
+      <span class="status-dot dot-${esc(s.status)}"></span>
+      <span class="win-name">${esc(s.name)}</span>${extra}</button>`;
+    // Siblings, not children: a button cannot hold a button, and their clicks must not select the row.
+    const side = comps.map((c) => `<button class="icon-btn win-comp" data-nid="${esc(c.nid)}"
+      onclick="focusNode('${esc(c.nid)}')" title="${c.kind} of ${esc(s.name)}${c.sub ? " · " + esc(c.sub) : ""}"
+      aria-label="${c.kind} of ${esc(s.name)}">${ic(c.icon, "sm")}</button>`).join("");
     const tip = "This agent's playbook is older than its template. Click to review the update.";
-    return `<div class="win-item">${row}<button class="icon-btn on win-up" data-nid="up:${esc(s.id)}" data-name="${esc(s.name)}"
-      onclick="pbOpen('${esc(s.id)}', this.dataset.name)" title="${tip}" aria-label="${tip}">${ic("refresh", "sm")}</button></div>`;
+    const up = !s.playbook_outdated ? "" : `<button class="icon-btn on win-up" data-nid="up:${esc(s.id)}" data-name="${esc(s.name)}"
+      onclick="pbOpen('${esc(s.id)}', this.dataset.name)" title="${tip}" aria-label="${tip}">${ic("refresh", "sm")}</button>`;
+    return side || up ? `<div class="win-item">${row}${side}${up}</div>` : row;
   }).join("");
   if (keep) box.querySelector(`[data-nid="${CSS.escape(keep)}"]`)?.focus();
 }
@@ -2103,7 +2098,7 @@ function markSelection() {
     const pick = comps.find((c) => c.dataset.nid.startsWith((compSel[sid] || "") + ":")) || comps[0];
     for (const c of comps) { c.classList.toggle("on", c === pick); c.inert = c !== pick; }
   }
-  for (const r of $("win-list").querySelectorAll(".win-row")) {
+  for (const r of $("win-list").querySelectorAll(".win-row, .win-comp")) {
     const [kind, sid] = [r.dataset.nid.split(":")[0], r.dataset.nid.slice(r.dataset.nid.indexOf(":") + 1)];
     const on = sid === selSid && (kind === "s" || world.querySelector(`.comp.on[data-nid="${CSS.escape(r.dataset.nid)}"]`));
     r.classList.toggle("on", !!on);
