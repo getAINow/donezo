@@ -79,6 +79,7 @@
   </ul>
   <h3>Changed</h3>
   <ul>
+    <li>Sub-agents: the saved conversations of a sub-agent, its verifiers and its Reflect run are deleted 7 days after the sub-task finishes. The report and verdict stay on the Team tab. Set <code>ORCH_SUBAGENT_TRANSCRIPT_DAYS</code> to change the number of days, or to 0 to keep them. The first start after this update deletes the conversations of every sub-task that finished more than 7 days ago.</li>
     <li>Agent list: an open editor or folder shows as a small icon on its agent's line instead of a row of its own.</li>
     <li>Director playbook: a director never changes project files itself, whatever the size or urgency, and says so if it did. Use <span class="ui">Update playbook</span> on existing directors.</li>
     <li>Delegating warns the director when its folder has uncommitted changes, because a sub-agent starts from the last commit and cannot see them.</li>
