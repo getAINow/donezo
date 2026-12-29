@@ -28,7 +28,8 @@
     var narrow = function () { root.classList.toggle("narrow", mq.matches); };
     narrow(); mq.addEventListener("change", narrow);
     try { root.classList.toggle("sb-collapsed", localStorage.getItem("orch-sb-collapsed") === "1");
-      root.classList.toggle("side-collapsed", localStorage.getItem("orch-side-collapsed") === "1"); }
+      root.classList.toggle("side-collapsed", localStorage.getItem("orch-side-collapsed") === "1");
+      root.classList.toggle("map-open", localStorage.getItem("orch-map-open") === "1"); }
     catch (e) { /* private mode */ }
   })();
 </script>
@@ -595,7 +596,7 @@
   @keyframes node-found { from { outline-color: var(--accent); } to { outline-color: transparent; } }
   .node.found { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r-card);
     animation: node-found 1.4s ease-out forwards; }
-  @media (prefers-reduced-motion: reduce) { .node.found { animation-timing-function: steps(1, end); } }
+  @media (prefers-reduced-motion: reduce) { .node.found { outline: none; } }
   .win-empty { display: block; padding: 10px 12px; font-size: 11.5px; color: var(--faint); }
   .tabs { display: flex; gap: 2px; background: var(--card); border: 1px solid var(--border);
     border-radius: 10px; padding: 3px; flex: none; }
@@ -826,16 +827,26 @@
   .df-add { color: var(--green); background: var(--green-soft); }
   .df-del { color: var(--red); background: var(--red-soft); }
   .df-hunk { color: var(--blue); }
-  /* Đội trong panel của director (300px): card xếp dọc, chữ meta xuống dòng thay vì tràn. */
-  .insp-team { display: grid; gap: 8px; min-width: 0; }
-  .insp-team .st-card { padding: 10px; gap: 5px; box-shadow: none; }
-  .insp-team .st-acts button { padding: 3px 8px; }
-  #insp-team > button { justify-self: start; }
+  /* Đội trong panel của director: mỗi việc một hàng hai dòng, bấm là mở drawer chi tiết. */
+  .insp-team { display: grid; gap: 2px; min-width: 0; margin: 0 -8px; }
+  .insp-team .hint { margin: 3px 8px 0; }
+  .insp-team-h { display: flex; align-items: baseline; gap: 6px; }
+  .insp-team-h h4 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+  .insp-team-h .hint { margin: 0; }
+  .insp-link { margin-left: auto; padding: 0 2px; border: 0; background: none; color: var(--muted); font-size: 11.5px; }
+  .insp-link:hover { color: var(--text); text-decoration: underline; }
+  .insp-st { display: grid; gap: 5px; width: 100%; min-width: 0; padding: 7px 8px; border: 0; background: transparent; text-align: left; }
+  .insp-st:hover { background: var(--panel2); }
+  .insp-st .t { font-size: 12.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .insp-st .m { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
+  .insp-st .badge { flex: none; padding: 1px 7px; font-size: 10px; }
+  .insp-st .st-prog { flex: 0 1 90px; margin: 0; }
+  .insp-st .st-age { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* Chỉ card đổi cột được chụp (teamRender đặt view-transition-name), phần còn lại của trang đứng yên. */
   :root { view-transition-name: none; }
   @media (prefers-reduced-motion: reduce) {
-    :is(#tab-team, #insp-team, .drawer, #tab-board, #bd-modal), :is(#tab-team, #insp-team, .drawer, #tab-board, #bd-modal) *,
-    :is(#tab-team, #insp-team, .drawer, #tab-board, #bd-modal) *::before, :is(#tab-team, #insp-team, .drawer, #tab-board, #bd-modal) *::after {
+    :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal), :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal) *,
+    :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal) *::before, :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal) *::after {
       transition: none !important; animation: none !important; }
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   }
@@ -969,9 +980,14 @@
 
   /* ── Agents: main area + right column (window list over the inspector) ── */
   #tab-agents { position: relative; }
-  .ag-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--canvas); }
-  .ag-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; flex: none; }
-  .ag-bar button { height: 28px; padding: 0 12px; font-size: 12px; }
+  /* Dữ liệu về là nút dưới con trỏ bị dựng lại: còn transition thì nó mờ lại từ đầu mỗi lần refresh. */
+  #tab-agents :is(button, .agent-card), #tab-agents .split::after { transition: none; }
+  .ag-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--canvas); }
+  .ag-tools { position: absolute; top: 18px; right: 18px; z-index: 2; }
+  .ag-tools #ag-side-btn { height: 28px; padding: 0 12px; font-size: 12px; }
+  /* Chừa chỗ cho .ag-tools ở đầu của card nằm ngoài cùng bên phải. */
+  .node { --tools: 44px; }
+  .node:not(.has-comp) .node-head, .comp .editor-head { padding-right: var(--tools); }
   #ag-side-btn { display: none; }
   /* Mọi card xếp chồng cùng một khung; chỉ cái .shown hiện. Card ẩn vẫn có hộp thật nên terminal của
      nó không bao giờ bị fit về 0×0. */
@@ -1018,14 +1034,22 @@
   .win-run { flex: none; font-size: 10.5px; font-weight: 650; color: var(--accent); background: var(--panel);
     border: 1px solid var(--accent); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
   /* Signal map: chấm = agent (màu như .status-dot), mũi tên = signal đang đi / chờ duyệt. */
-  .sig-map { flex: none; display: block; width: 100%; height: auto; padding: 4px 8px 6px; border: 0;
-    border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--muted); text-align: center; }
-  .sig-map[hidden] { display: none; }
+  .sm-sec { flex: none; border-bottom: 1px solid var(--border); }
+  .sm-sec[hidden] { display: none; }
+  .sm-toggle { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 16px; border: 0;
+    border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 550; text-align: left; }
+  .sm-toggle:hover { background: var(--panel2); color: var(--text); }
+  .sm-toggle .ic { margin-left: -4px; transition: transform .16s ease; }
+  .map-open .sm-toggle .ic { transform: rotate(90deg); }
+  .sm-toggle .n { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .sm-fold { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
+    transition: grid-template-rows .16s ease, opacity .16s ease, visibility .16s; }
+  .map-open .sm-fold { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+  .sig-map { display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden;
+    background: transparent; }
   .sig-map:hover { background: var(--panel2); }
-  .sig-map .sm-svg { display: block; width: 100%; height: 112px; }
-  .sm-cap { display: block; font-size: 11px; color: var(--muted); }
-  .sm-cap.need { color: var(--amber-ink); font-weight: 600; }
-  .sm-svg text { font-size: 9px; fill: var(--muted); text-anchor: middle; font-family: var(--font); }
+  .sig-map .sm-svg { display: block; width: calc(100% - 16px); height: 124px; margin: 0 8px 8px; }
+  .sm-svg text { font-size: 11px; fill: var(--muted); text-anchor: middle; font-family: var(--font); }
   .sm-big .sm-svg text { font-size: 11px; fill: var(--text); font-weight: 550; }
   .sm-dot { fill: var(--gray); stroke: var(--faint); stroke-width: 1; }
   .sm-dot.st-running { fill: var(--accent); } .sm-dot.st-paused { fill: var(--amber); } .sm-dot.st-stopped { fill: var(--red); }
@@ -1048,11 +1072,11 @@
   .sm-big .sm-n:focus { outline: none; }
   .sm-big .sm-n:focus-visible .sm-dot, .sm-big .sm-n:hover .sm-dot { stroke: var(--text); stroke-width: 2.5; }
   /* Cột phải thu thành rail: chỉ còn chấm trạng thái của từng agent (+ dấu needs you). Không transition:
-     mỗi khung hình đổi bề rộng là một lần fit terminal. Dưới 800px nút Windows lo cột này. */
+     mỗi khung hình đổi bề rộng là một lần fit terminal. Từ 1000px trở xuống nút Windows lo cột này. */
   #side-toggle svg { transform: scaleX(-1); }
-  @media (min-width: 801px) {
+  @media (min-width: 1001px) {
     .side-collapsed .ag-side { width: 52px; }
-    .side-collapsed .ag-side :is(#sig-map, #inspector, .win-comp, .win-name, .win-q, .win-empty) { display: none; }
+    .side-collapsed .ag-side :is(#sm-sec, #inspector, .win-comp, .win-name, .win-q, .win-empty) { display: none; }
     .side-collapsed .win-list { flex: 1; max-height: none; border-bottom: 0; align-content: start; }
     .side-collapsed .win-row { position: relative; justify-content: center; padding: 9px 0; }
     /* Rail: a small corner button, clear of the status dot and the needs-you/running marks. */
@@ -1063,12 +1087,18 @@
     .side-collapsed .win-row .win-run { position: absolute; bottom: 3px; right: 3px; width: 9px; height: 9px;
       padding: 0; border-radius: 50%; font-size: 0; background: var(--accent); box-shadow: 0 0 0 2px var(--panel); }
   }
-  @media (max-width: 800px) {
+  @media (max-width: 1000px) {
     #ag-side-btn { display: inline-flex; align-items: center; }
     #side-toggle { display: none; }
     .ag-side { display: none; position: absolute; top: 0; right: 0; bottom: 0; width: min(340px, 100%);
       z-index: 5; box-shadow: var(--sh-3); }
     .ag-side.open { display: flex; }
+    .node { --tools: 100px; }
+  }
+  @media (max-width: 800px) {
+    .ag-tools { top: 16px; right: 8px; }
+    .node.has-comp .node-head { padding-right: var(--tools); }
+    .node.has-comp .comp .editor-head { padding-right: 10px; }
     .world { margin: 6px 0 0; }
     .node > .agent-card { border-left-width: 0; border-right-width: 0; border-radius: 0; }
     .pane-bar, .attn { padding-left: 12px; padding-right: 12px; }
@@ -1077,7 +1107,7 @@
     .node .orch-body { flex-direction: column; }
     .node .orch-side { flex-direction: row; flex-wrap: wrap; width: auto; border-right: 0;
       border-bottom: 1px solid var(--border); }
-    .node .orch-side .cli-sel { width: auto; }
+    .node .orch-side .cli-sel { width: 44px; height: 28px; }
     .node.has-comp { flex-direction: column; }
     .node.has-comp > .agent-card { flex: 1 1 0; }
     .split { display: none; }
@@ -1128,9 +1158,10 @@
   .orch-side { display: flex; flex-direction: column; gap: 3px; padding: 6px 5px;
     border-right: 1px solid var(--border); flex: none; width: 46px; min-width: 0; align-items: center; }
   .orch-side .icon-btn { width: 32px; height: 28px; }
-  .orch-side .cli-sel { width: 100%; min-width: 0; font-size: 10px; padding: 2px 3px;
-    background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 5px;
-    overflow: hidden; text-overflow: ellipsis; }
+  /* Tên CLI đọc được trọn trong cột 46px: bỏ mũi tên của select, nút vẫn mở danh sách khi bấm. */
+  .orch-side .cli-sel { appearance: none; flex: none; width: 42px; height: 24px; margin: 0 -4px; padding: 0; font-size: 10px; font-weight: 600;
+    text-align: center; text-align-last: center; cursor: pointer;
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 5px; }
   .term-slot { flex: 1; height: 360px; min-width: 0; min-height: 0; background: var(--term-bg); position: relative; }
   .term-host { height: 100%; padding: 4px 0 4px 8px; }
   .term-host .xterm { height: 100%; }
@@ -1147,7 +1178,7 @@
   .ed-tabs button:hover { color: var(--text); }
   .ed-tabs button.on { color: var(--text); background: var(--panel); box-shadow: var(--sh-1);
     font-weight: 600; }
-  .editor-head .cwd { color: var(--muted); max-width: 380px; overflow: hidden;
+  .editor-head .cwd { order: 1; flex: 1 1 100%; color: var(--muted); overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; }
   .editor-card .term-slot { height: 560px; max-height: 72vh; background: var(--ed-bg); }
   .editor-card .term-host { padding: 0; }
@@ -1161,12 +1192,15 @@
   .inspector { flex: 1; background: var(--panel);
     display: flex; flex-direction: column; min-height: 0; }
   .inspector[hidden] { display: none; }
-  .insp-head { display: flex; align-items: center; gap: 10px; padding: 14px 14px 6px 16px; }
+  .insp-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 4px 16px; }
   .insp-id { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .insp-name-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .insp-head b { font-size: 16px; font-weight: 650; overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; }
   .insp-head .status-dot { width: 9px; height: 9px; }
+  .insp-path { display: flex; }
+  .insp-path > span { overflow: hidden; text-overflow: ellipsis; }
+  .insp-path .p-end { flex: none; max-width: 100%; }
   .insp-tabs { display: flex; gap: 4px; padding: 4px 16px 0; border-bottom: 1px solid var(--border); flex: none; }
   .insp-tabs button { height: 36px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent;
     border-radius: 0; background: transparent; color: var(--muted); }
@@ -1202,7 +1236,15 @@
   .insp-pair .num.warn { color: var(--amber); }
   .insp-pair .num.hit { color: var(--red); font-weight: 700; }
   .insp-row { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
-  .insp-row + .insp-row { margin-top: 6px; }
+  .insp-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .insp-acts button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .insp-acts button { display: flex; align-items: center; gap: 6px; padding: 6px 9px; font-size: 11.5px; white-space: nowrap; }
+  .insp-help { font-size: 11px; line-height: 1.5; color: var(--muted); }
+  .insp-help summary { cursor: pointer; }
+  .insp-help > div { margin-top: 4px; }
+  /* Đổi tab của inspector: inspTab() gắn .swap một lần, refresh dữ liệu không gắn. */
+  .insp-body.swap { animation: insp-swap .14s ease-out; }
+  @keyframes insp-swap { from { opacity: 0; } }
   /* Danh sách phiên CLI để dọn dẹp: mỗi dòng một phiên, nút xoá riêng của dòng đó. */
   .sess-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; min-width: 0;
     border-bottom: 1px solid var(--border); }
@@ -1214,8 +1256,6 @@
   .sess-keep { flex: none; font-size: 9.5px; font-weight: 700; letter-spacing: .04em;
     color: var(--muted); background: var(--gray-soft); border-radius: 4px; padding: 1px 5px; }
   .sess-row .icon-btn { flex: none; }
-  .insp-row button { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center;
-    gap: 6px; padding: 6px 8px; font-size: 11.5px; white-space: nowrap; overflow: hidden; }
   .insp-body input, .insp-body select { width: 100%; background: var(--card); border: 1px solid var(--border-strong);
     color: var(--text); border-radius: var(--r-ctl); padding: 0 8px; height: 34px; font: inherit; font-size: 12.5px; }
   .insp-danger { border-top: 1px solid var(--border); padding-top: 14px; }
@@ -1584,8 +1624,12 @@
     <div id="tab-agents">
       <div id="ag-side" class="ag-side">
         <nav id="win-list" class="win-list" aria-label="Windows"></nav>
-        <button id="sig-map" class="sig-map" type="button" onclick="smOpen()" hidden
-          aria-label="Signal map: which agent is messaging which. Open the bigger view"></button>
+        <div id="sm-sec" class="sm-sec" hidden>
+          <button id="sm-toggle" class="sm-toggle" type="button" aria-expanded="false" aria-controls="sm-fold"
+            onclick="smToggle()"><svg class="ic sm"><use href="#i-chev"/></svg> Signal map <span id="sm-n" class="n"></span></button>
+          <div id="sm-fold" class="sm-fold"><button id="sig-map" class="sig-map" type="button" onclick="smOpen()"
+            title="Open the bigger view" aria-label="Signal map: which agent is messaging which. Open the bigger view"></button></div>
+        </div>
         <aside id="inspector" class="inspector" hidden>
           <div class="insp-head">
             <span id="insp-dot" class="status-dot"></span>
@@ -1593,22 +1637,20 @@
               <div class="insp-name-row"><b id="insp-name"></b>
                 <button class="icon-btn" onclick="renameCard()" title="Rename this agent">
                   <svg class="ic sm"><use href="#i-edit"/></svg></button></div>
-              <span id="insp-path" class="pb-path"></span>
+              <span id="insp-path" class="pb-path insp-path"></span>
             </div>
           </div>
           <div class="insp-tabs" role="tablist" aria-label="Agent details">
             <button id="insp-tab-overview" role="tab" onclick="inspTab('overview')">Overview</button>
-            <button id="insp-tab-work" role="tab" onclick="inspTab('work')">Work</button>
             <button id="insp-tab-settings" role="tab" onclick="inspTab('settings')">Settings</button>
           </div>
-          <div id="insp-body" class="insp-body"></div>
+          <div id="insp-body" class="insp-body" onanimationend="this.classList.remove('swap')"></div>
         </aside>
       </div>
       <div class="ag-main">
-        <div class="ag-bar">
-          <span class="spacer"></span>
-          <button id="ag-side-btn" class="secondary" aria-controls="ag-side"
-            onclick="document.getElementById('ag-side').classList.toggle('open')">Windows</button>
+        <!-- Đè lên góc phải của đầu card, không chiếm hàng nào; ngoài #world nên refresh không dựng lại. -->
+        <div class="ag-tools">
+          <button id="ag-side-btn" class="secondary" aria-controls="ag-side" aria-expanded="false">Windows</button>
           <button id="side-toggle" class="icon-btn" aria-controls="ag-side" onclick="toggleSide()"
             title="Collapse the window list" aria-label="Collapse the window list" aria-expanded="true">
             <svg class="ic"><use href="#i-sidebar"/></svg></button>

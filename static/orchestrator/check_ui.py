@@ -282,7 +282,7 @@ check("the editor card keeps clipboard, icons, tab highlight and download text",
 gaps = set()
 if "Delegate a task" in HTML or "td-modal" in HTML:
     gaps.add("the Delegate a task button/dialog is back")
-for gone in ("editSkill", "openFolderCard", "folderCardHtml"):
+for gone in ("editSkill", "saveSkill", "openFolderCard", "closeFolderCard", "folderCardHtml", "folderGo", "teamDelegate"):
     if gone in JS:
         gaps.add(f"{gone} is back")
 head = JS[JS.index("function editorCardHtml("):].split("${body}", 1)[0]
@@ -836,19 +836,102 @@ if "insp-msg" in HTML + JS or "inspSend" in HTML + JS:
 check("signal map opens the bigger view, dots go to focusNode", gaps,
       "map button between list and inspector, dialog in the modal pattern, no restart on refresh")
 
-# Cột phải thu thành rail: nút có aria-expanded, nhớ qua reload, đặt trước paint, không đụng nút Windows <800px.
+# Cột phải thu thành rail: nút có aria-expanded, nhớ qua reload, đặt trước paint, không đụng nút Windows ≤1000px.
 gaps = set()
 if 'id="side-toggle"' not in HTML or "aria-expanded" not in HTML[HTML.find('id="side-toggle"'):][:300]:
     gaps.add("#side-toggle button with aria-expanded is missing")
 if 'localStorage.setItem("orch-side-collapsed"' not in JS or 'getItem("orch-side-collapsed")' not in HTML:
     gaps.add("the collapsed column must be saved under orch-side-collapsed and applied before first paint")
 narrow = HTML[HTML.find("#ag-side-btn { display: inline-flex"):][:200]
-if "#side-toggle { display: none; }" not in narrow or "@media (min-width: 801px) {\n    .side-collapsed .ag-side" not in HTML:
-    gaps.add("below 800px the Windows button is the only column control and the rail rules do not apply")
+if "#side-toggle { display: none; }" not in narrow or "@media (min-width: 1001px) {\n    .side-collapsed .ag-side" not in HTML:
+    gaps.add("at 1000px and below the Windows button is the only column control and the rail rules do not apply")
 if "side-collapsed" in JS[JS.find("function focusNode("):JS.find("window.focusNode")]:
     gaps.add("selecting an agent must not expand the collapsed column")
 check("the right column collapses to a status-dot rail and remembers it", gaps,
       "one toggle per width, state in localStorage, rail keeps a dot per agent")
+
+# Tab Agents gọn: bản đồ signal gập sẵn, đội là hàng hai dòng, chữ hướng dẫn một dòng, inspector còn hai tab.
+gaps = set()
+if 'id="sm-toggle"' not in side or "aria-expanded=" not in side or 'onclick="smToggle()"' not in side:
+    gaps.add("#sm-toggle must be a button with aria-expanded above the map")
+if 'localStorage.setItem("orch-map-open"' not in JS or 'getItem("orch-map-open") === "1"' not in HTML:
+    gaps.add("the open map must be saved under orch-map-open, applied before first paint, and closed by default")
+if not re.search(r"\n  \.sm-fold \{[^}]*0fr[^}]*visibility: hidden", HTML) or ".map-open .sm-fold {" not in HTML:
+    gaps.add("the folded map must take no height and be out of the Tab order")
+if "sm-cap" in HTML + JS or "waiting for you" in fn("renderSigMap"):
+    gaps.add("no caption under the map: the amber strip and the window list already say who waits")
+check("the signal map folds into one row and remembers it", gaps, "the inspector loses 130px again")
+
+gaps = set()
+js = """const esc = (s) => String(s ?? ""), badge = (t) => t, ST_BADGE = {}, fmtAge = () => "41 m", secsSince = () => 1;
+""" + "\n".join(re.findall(r"\nconst (?:ST_ACTIVE|ST_STAGES) = [^;]*;", JS)) + fn("stStages") + fn("stProg") + fn("inspTeamRow") + """
+const s = (status) => inspTeamRow({ id: "st_1", title: "TITLE", brief: "B", status, attempts: 1, max_attempts: 3, created_at: "x", ended_at: "x" }, 0);
+console.log(JSON.stringify([s("running"), s("passed")]));"""
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    if r.returncode:
+        gaps.add("inspTeamRow does not run on sample tasks: " + (r.stderr.strip().splitlines() or ["?"])[-1])
+    else:
+        live, done = json.loads(r.stdout)
+        if "teamDetails(0, 'i')" not in live or "st-details" not in live or live.count("<button") != 1:
+            gaps.add("a row is one button that opens the details drawer (st-details: focus returns to it)")
+        if ">TITLE<" not in live or "running" not in live or "st-prog" not in live or ">41 m<" not in live or "41 m ago" not in done:
+            gaps.add("a row shows title, state, progress and age")
+        if "Cancel" in live or "Attempt" in live:
+            gaps.add("Cancel and the attempt count belong in the drawer")
+except FileNotFoundError:
+    pass   # no node: the structural checks still run
+if "inspTeamRow" not in fn("inspTeamHtml") or "stCard(" in fn("inspTeamHtml"):
+    gaps.add("the inspector must list rows, not the Team tab's cards")
+if 'drSc === "i" && stBtn("danger", "teamCancel(0, \'d\')"' not in fn("drRender"):
+    gaps.add("the drawer opened from the inspector must offer Cancel")
+if "switchTab('team')" not in fn("inspTeamSec"):
+    gaps.add("the section needs its Open Team tab link")
+check("the inspector lists a director's team as compact rows", gaps, "the Team tab's cards are back in a 270px column")
+
+gaps = set()
+insp = fn("renderInspector")
+if "History tab" in HTML + JS:
+    gaps.add('there is no History tab, it is called "Activity"')
+if '<details class="insp-help"' not in fn("pairBudget") or 'class="hint"' in fn("pairBudget"):
+    gaps.add("the Signal budget help is one summary line with the rest inside a <details>")
+danger = insp[insp.find("Danger zone"):]
+hint = re.search(r'<div class="hint">([^<]*)</div>', danger)
+if not hint or len(" ".join(hint.group(1).split())) > 50:
+    gaps.add("the Danger zone hint must fit one line")
+if "if(confirm('" not in danger or "cannot delete it" not in danger:
+    gaps.add("Unregister must confirm and say there that the transcript stays")
+check("the inspector's help is one line, the rest on demand", gaps, "paragraphs crowd a 290px column")
+
+gaps = set()
+if 'INSP_TABS = ["overview", "settings"]' not in JS or "insp-tab-work" in HTML:
+    gaps.add("the inspector has two tabs: Overview and Settings")
+over = insp[insp.find("overview: () =>"):insp.find("settings: () =>")]
+for call, label in (("openSessionRun(", "Latest run"), ("viewCompact(", "Context summary"), ("pbOpen(", "Update playbook")):
+    if not re.search(re.escape(call) + r"[^`]*?>\$\{ic\([^)]*\)\} " + label + "</button>", over):
+        gaps.add(f"Overview needs the {label} button")
+if ".insp-acts button:last-child:nth-child(odd) { grid-column: 1 / -1; }" not in HTML:
+    gaps.add("with three buttons the last one fills its row, or the grid has a hole")
+check("the inspector's Overview holds the run, context and playbook buttons", gaps, "an action from the old Work tab is gone")
+
+gaps = set()
+if '"swap"' in insp or 'classList.add("swap")' not in fn("inspTab"):
+    gaps.add("only a tab click may animate the inspector, never a data refresh")
+if "if (html !== worldHtml)" not in fn("renderCanvas"):
+    gaps.add("a refresh that changes nothing must leave the cards alone (their pulsing dots restart)")
+if ":is(#tab-team, #tab-agents, .drawer" not in HTML:
+    gaps.add("all motion in the Agents tab must stop under prefers-reduced-motion")
+if not re.search(r"#tab-agents :is\(button, \.agent-card\)[^{]*\{ transition: none; \}", HTML):
+    gaps.add("buttons in the tab must not fade: a refresh rebuilds the one under the pointer and replays the fade")
+check("the Agents tab does not animate on hover, on refresh or under reduced motion", gaps, "the inspector flickers every few seconds")
+
+# The picker's list is written into the card by hand, so the "unchanged cards stay" skip must not keep it.
+gaps = set()
+if not re.search(r'\nasync function fillTermSessions\((?:(?!\n}\n).)*worldHtml = "";', JS, re.S):
+    gaps.add("a filled session picker must be redrawn by the next refresh")
+if not re.search(r"\nasync function showCliSessions\((?:(?!\n}\n).)*renderCanvas\(", JS, re.S):
+    gaps.add("a reloaded session list must reach the pickers at once")
+check("a deleted CLI session leaves the card's session picker", gaps, "the picker offers a session that no longer exists")
 
 gaps = set()
 wl = fn("renderWinList")
