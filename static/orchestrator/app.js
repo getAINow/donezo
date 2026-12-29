@@ -502,9 +502,9 @@ const groupGrid = (g) => {
 // Đếm từ WORKSPACES chứ không dùng g.workspaces của server: server đếm MỌI hàng, còn
 // /api/workspaces giấu workspace 'default' lúc nó rỗng.
 const groupActs = (g) => `<button class="secondary" onclick="newWorkspace('${esc(g.id)}')">${ic("plus", "sm")} New workspace</button>`
-  + moreMenu(g.name, `<button onclick="renameGroup('${esc(g.id)}','${esc(g.name)}')">${ic("edit", "sm")} Rename</button>
+  + moreMenu(g.name, `<button data-name="${esc(g.name)}" onclick="renameGroup('${esc(g.id)}',this.dataset.name)">${ic("edit", "sm")} Rename</button>
     ${g.id === "grp_default" ? "" : `<button class="danger" title="Delete the group — its workspaces move back to the default group"
-      onclick="deleteGroup('${esc(g.id)}','${esc(g.name)}',${wsOfGroup(g.id).length})">${ic("trash", "sm")} Delete</button>`}`);
+      data-name="${esc(g.name)}" onclick="deleteGroup('${esc(g.id)}',this.dataset.name,${wsOfGroup(g.id).length})">${ic("trash", "sm")} Delete</button>`}`);
 
 // The quiet "more" control: a native <details>, so Tab and Enter work. It sits on a clickable card,
 // so its clicks must not reach the card. Clicking elsewhere, an action or Escape closes it.
@@ -558,7 +558,7 @@ function wsCardHtml(w) {
       ${move}
       ${w.id === "default" ? "" : `<button class="danger"
         title="Unregister every agent in this workspace, then delete the empty workspace"
-        onclick="deleteWs('${esc(w.id)}','${esc(name)}',${w.sessions})">${ic("trash", "sm")} Delete</button>`}`)}</div>
+        data-name="${esc(name)}" onclick="deleteWs('${esc(w.id)}',this.dataset.name,${w.sessions})">${ic("trash", "sm")} Delete</button>`}`)}</div>
     ${st || agents.length ? `<div class="ws-sts">${st || `<span class="ws-st">idle</span>`}</div>` : ""}
     ${dirs.length ? `<div class="ws-root" title="${esc(dirs.join("\n"))}">${ic("folder", "sm")} ${
       esc([...new Set(dirs.map(lastDir))].join(", "))}</div>` : ""}
@@ -1097,7 +1097,7 @@ function palItems() {
         label: `${inboxTitle(t)}: ${t.title || t.id}`,
         sub: t.reason || "", side: wsLabel(ws), run: () => openTeam(ws) });
   const agents = HOME.sessions.map((s) => ({ g: "Agents", dot: s.status === "running" ? "run" : "",
-    label: s.name, sub: s.status, side: wsLabel(s.workspace_id), run: () => palFocusAgent(s) }));
+    label: workName(s), alt: s.name, sub: s.status, side: wsLabel(s.workspace_id), run: () => palFocusAgent(s) }));
   const workspaces = WORKSPACES.map((w) => ({ g: "Workspaces", icon: "folder", label: w.name || w.id,
     sub: `${w.sessions || 0} agent${w.sessions === 1 ? "" : "s"}`,
     side: (GROUPS.find((x) => x.id === w.group_id) || {}).name || "", run: () => selectWorkspace(w.id) }));
@@ -1124,7 +1124,7 @@ function palItems() {
 // 0 = nhãn bắt đầu bằng q, 1 = chuỗi con, 2 = chữ theo thứ tự (subsequence), null = không khớp.
 function palScore(it, q) {
   if (!q) return 0;
-  const label = it.label.toLowerCase(), hay = label + " " + `${it.sub} ${it.side}`.toLowerCase();
+  const label = it.label.toLowerCase(), hay = label + " " + `${it.sub} ${it.side} ${it.alt || ""}`.toLowerCase();
   if (label.startsWith(q)) return 0;
   if (hay.includes(q)) return 1;
   let i = 0;
@@ -1715,7 +1715,7 @@ function editorCardHtml(st) {
       <span class="spacer"></span>
       <button class="icon-btn" onclick="openFolder('${sid}')" title="Open this folder in your computer's file manager"
         aria-label="Open this folder in your computer's file manager">${ic("window", "sm")}</button>
-      <button class="icon-btn danger" onclick="closeEditor('${sid}','${esc(st.name || '')}')"
+      <button class="icon-btn danger" data-name="${esc(st.name || '')}" onclick="closeEditor('${sid}',this.dataset.name)"
         title="Close the editor (unsaved changes are lost)">${ic("x", "sm")}</button>
     </div>
     ${body}
@@ -1842,7 +1842,7 @@ function agentCard(s, needsYou) {
                    agy: `<option value="agy"${cli === "agy" ? " selected" : ""}>agy</option>` };
     const cliSel = `<select class="mini cli-sel" aria-label="CLI in this terminal: ${cli}"
       title="This terminal runs ${cli}. Click to change it${cli === eng ? "" : ` (this agent's own CLI is ${eng})`}."
-      onchange="setTermCli('${esc(s.id)}','${esc(s.name)}', this.value)">
+      data-name="${esc(s.name)}" onchange="setTermCli('${esc(s.id)}',this.dataset.name, this.value)">
       ${Object.entries(opts).map(([c, o]) => c === eng ? o : `<optgroup label="Opens a new session">${o}</optgroup>`).join("")}
     </select>`;
     // Ghim PHIÊN để chat tiếp: mọi transcript của CLI này trong cwd của session, mới nhất trên
@@ -1857,14 +1857,14 @@ function agentCard(s, needsYou) {
     const plabel = resumeLabel(psid, s.name);
     const sidSel = `<select class="mini sid-sel" title="Which past ${cli} session this card resumes. Lists every ${cli} session recorded in this folder${cli === eng ? " — terminal AND background runs" : ` — the terminal opens it with ${cli}, but background runs (engine: ${eng}) fall back to this card's own session`}"
       onmousedown="fillTermSessions(this,'${esc(s.id)}','${cli}')"
-      onchange="setTermSid('${esc(s.id)}','${esc(s.name)}', this.value, '${cli}')">
+      data-name="${esc(s.name)}" onchange="setTermSid('${esc(s.id)}',this.dataset.name, this.value, '${cli}')">
       <option value="${esc(psid)}" title="${esc(plabel)}">${esc(plabel)}</option>
     </select>`;
     // Terminal đang ở CLI khác engine card VÀ đã ghim một hội thoại → mời kéo engine theo, không
     // thì run nền mãi mãi ở một hội thoại khác cái mình đang nhìn. Chưa ghim gì thì không mời:
     // backend cũng sẽ từ chối, vì CLI mới chẳng có hội thoại nào mang id của card.
     const adopt = cli !== eng && psid
-      ? `<button class="warn cli-adopt" onclick="adoptCli('${esc(s.id)}','${esc(s.name)}','${cli}')"
+      ? `<button class="warn cli-adopt" data-name="${esc(s.name)}" onclick="adoptCli('${esc(s.id)}',this.dataset.name,'${cli}')"
           title="Background runs use engine '${eng}', so they cannot open this ${cli} conversation —
             they fall back to this card's own session. Switch the card's model to ${cli} and they
             run in the same conversation as the terminal.">${CLI_ICON[cli]} runs too</button>`
@@ -1887,7 +1887,7 @@ function agentCard(s, needsYou) {
         <div class="orch-side">
           ${quickBtns(s, id)}
           ${cliSel}
-          <button class="icon-btn" onclick="reconnectTerm('${esc(s.id)}','${esc(s.name)}')"
+          <button class="icon-btn" data-name="${esc(s.name)}" onclick="reconnectTerm('${esc(s.id)}',this.dataset.name)"
             title="Reload the session/terminal (restarts the selected CLI)">${ic("refresh", "sm")}</button>
         </div>
         <div class="term-slot" data-sid="${esc(s.id)}" data-key="${esc(s.id)}" data-cli="${cli}"></div>
@@ -1908,18 +1908,18 @@ function quickBtns(s, id) {
   // class GHÉP một lần ở đây: nhét thêm attribute class thứ hai vào chuỗi HTML thì parser
   // lấy cái đầu và bỏ im cái sau — nút danger sẽ mất màu đỏ mà không ai thấy sai ở đâu.
   const btn = (extra, title, onclick, inner) =>
-    `<button class="icon-btn ${extra}" title="${title}" onclick="${onclick}">${inner}</button>`;
+    `<button class="icon-btn ${extra}" title="${title}" data-name="${esc(s.name)}" onclick="${onclick}">${inner}</button>`;
 
   b.push(s.status === "paused" || s.status === "stopped"
     ? btn("", "Resume", `act('/api/sessions/${id}/resume')`, ic("play", "sm"))
     : btn("", "Pause", `act('/api/sessions/${id}/pause')`, ic("pause", "sm")));
   if (s.status === "running")
     b.push(btn("danger", "Kill the running job (stops a runaway)",
-      `if(confirm('Kill the running job on ${esc(s.name)}? The run is marked failed and is not retried.'))act('/api/sessions/${id}/kill')`,
+      `if(confirm('Kill the running job on '+this.dataset.name+'? The run is marked failed and is not retried.'))act('/api/sessions/${id}/kill')`,
       ic("stop", "sm")));
   if (s.daily_blocked)
     b.push(btn("warn", `Daily run limit hit — allow ${DAILY_STEP} more`,
-      `allowMore('${id}','${esc(s.name)}')`, "+" + DAILY_STEP));
+      `allowMore('${id}',this.dataset.name)`, "+" + DAILY_STEP));
   // SKILL của vai thiếu ở root của một CLI nào đó (vd .agents thêm sau khi card ra đời) →
   // CLI đó chạy trong cwd này mà không có playbook. act() tự refresh nên nút biến mất khi xong.
   if (s.skill_missing?.length)
@@ -2011,7 +2011,7 @@ function wsMove(s) {
   const id = encodeURIComponent(s.id);
   return `<div class="insp-sec" data-st="insp-ws">
     <h4>Workspace</h4>
-    <select onchange="moveWorkspace('${id}','${esc(s.name)}', this.value, this.options[this.selectedIndex].text)"
+    <select data-name="${esc(s.name)}" onchange="moveWorkspace('${id}',this.dataset.name, this.value, this.options[this.selectedIndex].text)"
       title="Move this agent so it can signal the agents in another workspace">
       <option value="">${esc(wsLabel(s.workspace_id))} — move to…</option>
       ${others.map((w) => `<option value="${esc(w.id)}">${esc(w.name || w.id)}</option>`).join("")}
@@ -2127,7 +2127,7 @@ function renderInspector() {
          <span class="${s.daily_blocked ? "day-hit" : "day-ok"} num">${s.used_today} / ${s.daily_limit}</span></div>
        <div class="insp-bar${s.daily_blocked ? " hit" : ""}"><div style="width:${pct}%"></div></div>`
       + (s.daily_blocked
-          ? `<button class="warn" onclick="allowMore('${id}','${esc(s.name)}')">Allow +${DAILY_STEP}</button>` : "")
+          ? `<button class="warn" data-name="${esc(s.name)}" onclick="allowMore('${id}',this.dataset.name)">Allow +${DAILY_STEP}</button>` : "")
     : `<div class="insp-bar-head"><span>Runs today</span><span class="num">${s.used_today || 0} · no limit</span></div>`;
   // Run đang chạy của agent này, nếu nó nằm trong trang đầu audit log (dữ liệu đã có sẵn).
   const run = s.status === "running" && cvRuns.find((r) => r.session_id === s.id && r.status === "running");
@@ -2160,9 +2160,9 @@ function renderInspector() {
     <div class="insp-sec" data-st="insp-limit">${limit}</div>
     <div class="insp-acts" data-st="insp-acts" role="group" aria-label="Runs and playbook">
       <button class="secondary" onclick="openSessionRun('${esc(s.id)}')">${ic("clock", "sm")} Latest run</button>
-      <button class="secondary" onclick="viewCompact('${id}','${esc(s.name)}')"
+      <button class="secondary" data-name="${esc(s.name)}" onclick="viewCompact('${id}',this.dataset.name)"
         title="What this agent kept when its context was last compacted, and its playbook">${ic("doc", "sm")} Context summary</button>
-      ${s.team ? "" : `<button class="secondary" onclick="pbOpen('${id}','${esc(s.name)}')"
+      ${s.team ? "" : `<button class="secondary" data-name="${esc(s.name)}" onclick="pbOpen('${id}',this.dataset.name)"
         title="Rewrite this playbook from the current role template, keeping what the agent wrote">${ic("refresh", "sm")} Update playbook</button>`}
     </div>
 ${pairBudget(s)}
@@ -2172,7 +2172,7 @@ ${inspTeamSec(s)}`,
     ${sessCleanup(s, CLI_ICON[engine] ? engine : "claude")}
     <div class="insp-sec insp-danger" data-st="insp-danger">
       <h4>Danger zone</h4>
-      <button class="danger" onclick="if(confirm('Remove session ${esc(s.name)} from Donezo?\\n\\nRuns, signals and audit records are kept.\\n\\nThe transcript belongs to the CLI, so it stays on this computer: Donezo cannot delete it.'))act('/api/sessions/${id}/unregister')">
+      <button class="danger" data-name="${esc(s.name)}" onclick="if(confirm('Remove session '+this.dataset.name+' from Donezo?\\n\\nRuns, signals and audit records are kept.\\n\\nThe transcript belongs to the CLI, so it stays on this computer: Donezo cannot delete it.'))act('/api/sessions/${id}/unregister')">
         ${ic("back", "sm")} Unregister</button>
       <div class="hint">Its runs, signals and audit records are kept.</div>
     </div>`,
@@ -2514,7 +2514,7 @@ window.spRoleSlug = spRoleSlug;
 
 function pickCard(group, val, inner, title) {
   return `<div class="pick-card${spSel[group] === val ? " sel" : ""}"` +
-    `${title ? ` title="${esc(title)}"` : ""} onclick="spPick('${group}','${esc(val)}')">${inner}</div>`;
+    `${title ? ` title="${esc(title)}"` : ""} data-val="${esc(val)}" onclick="spPick('${group}',this.dataset.val)">${inner}</div>`;
 }
 
 // Datalist của ô model tự do (form spawn) dựng TỪ MODEL_TABS. Danh sách cứng trong HTML trước

@@ -8,6 +8,7 @@ checks catch exactly that class of breakage.
     python3 static/orchestrator/check_ui.py
 """
 import re
+import html
 import sys
 from pathlib import Path
 
@@ -1398,6 +1399,52 @@ check_set("Delete all is a quiet button beside the heading", [
     (lambda o: shut(o["none"]) == "No removed agents.", "one sentence when there is nothing")], "#unreg-all, .set-body", [
     (not [h for h in re.findall(r"<h3.*?</h3>", "".join(sec.values()), re.S) if "<button" in h], "a button inside a heading takes the heading's text size"),
     (re.search(r"\.set-body :is\(\.primary, \.secondary, \.danger:not\(\.icon-btn\)\) \{[^}]*font-size: 11\.5px", HTML), "one button size on the whole screen")])
+
+# 25 · A name is text, never code. The browser HTML-decodes an on*= attribute before running it, so esc() does not
+# protect a JS string: "Robin's shop" broke the button, and a crafted name ran in the dashboard. Names go in data-*.
+gaps = set()
+for body in re.findall(r'\bon[a-z]+="((?:\$\{[^}]*\}|[^"$])*)"', JS):
+    if re.search(r"\$\{[^}]*(?:name|Name|title|cwd|path|val\b)[^}]*\}", body):
+        gaps.add("user text inside a handler: " + body[:80])
+if re.search(r"(?:confirm|allowMore)\([^`\n]*\$\{esc\(", JS):   # quickBtns builds its handlers as strings
+    gaps.add("quickBtns puts escaped text into a handler")
+js = js_fn("esc") + """const ic = () => "", badge = (t) => t, OPEN = [], HOME = { sessions: [], signals: [] };
+const needsYou = () => new Set(), homeRows = () => [], isToday = () => 1, rowTime = () => "";
+const NAMES = ["Robin's shop", 'say "hi"', "back\\\\slash", "a <b> c", "salt & pepper", "x');window.__pwned=1;('"];
+let GROUPS, WORKSPACES = [];
+""" + "".join(js_const(n) for n in ("wsOfGroup", "groupActs", "moreMenu", "runningIn", "lastDir", "wsFolders")) + js_fn("wsCardHtml") + """
+console.log(JSON.stringify(NAMES.map((n) => {
+  GROUPS = [{ id: "g1", name: n }, { id: "g2", name: n }];
+  return [n, groupActs(GROUPS[0]) + wsCardHtml({ id: "ws_1", name: n, group_id: "g1", status: "active", sessions: 1, root_dir: "" })];
+})));"""
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    for name, drawn in json.loads(r.stdout) if r.returncode == 0 else [("", "")]:
+        codes = [html.unescape(h) for h in re.findall(r'\son[a-z]+="([^"]*)"', drawn)]
+        if not codes:
+            gaps.add("the menus do not draw: " + r.stderr[-300:])
+        if any(name in c or "__pwned" in c for c in codes):
+            gaps.add(f"a handler carries the name {name!r} as JS source")
+        if drawn and [html.unescape(v) for v in re.findall(r'data-name="([^"]*)"', drawn)] != [name] * 3:
+            gaps.add(f"Rename/Delete must read {name!r} from data-name")
+except FileNotFoundError:
+    pass   # no node: the structural checks above still run
+check("no user text reaches an inline handler as code", gaps, "pass it in data-* and read this.dataset")
+
+# 26 · Ctrl+K names a sub-agent by its task, like Home; the raw session name still finds it.
+js = """const HOME = { sessions: [{ id: "s", name: "sub-1a2b3c4d-feature", team: { role: "subagent" }, status: "running", workspace_id: "w" }],
+  subtasks: [{ session_id: "s", title: "Add the price filter" }] }, WORKSPACES = [], GROUPS = [];
+const homeInbox = () => [], wsLabel = () => "shop", themePref = () => "", newWorkspace = 0, newAgent = 0, goHome = 0, mcpOpen = 0,
+  toolsOpen = 0, perfOpen = 0, unregOpen = 0;
+""" + "".join(js_fn(n) for n in ("workName", "palItems", "palScore")) + """
+const it = palItems()[0]; console.log(JSON.stringify([it.label, palScore(it, "price"), palScore(it, "sub-1a2b")]));"""
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    got = json.loads(r.stdout) if r.returncode == 0 else r.stderr[-300:]
+    check("the palette shows a sub-agent by its task title", set() if got == ["Add the price filter", 1, 1] else {str(got)},
+          "palItems: label workName(s), keep s.name searchable")
+except FileNotFoundError:
+    pass
 
 if fails:
     print("\n" + "\n\n".join(fails))
