@@ -77,7 +77,7 @@ you move one across. A <em>group</em> is only a label that keeps workspaces tidy
 <p>The <span class="ui">Agents</span> tab of a workspace shows one agent's card at full size, with a list of every
 window on the right.</p>
 <figure>
-  <img src="images/agents.png" width="1440" height="900" alt="The Agents tab on a workspace. The left sidebar lists workspaces, one agent's terminal fills the main area, and the right column shows the window list with a director and four agents, the signal map with one message waiting for approval and two in flight, and the inspector.">
+  <img src="images/agents.png" width="1440" height="900" alt="The Agents tab on a workspace. The left sidebar lists workspaces, one agent's terminal fills the main area, and the right column shows the window list with a director and three agents, the folded signal map, and the inspector with the director's team.">
   <figcaption>A workspace with its agents and the selected agent's panel.</figcaption>
 </figure>
 <ul>
@@ -91,20 +91,22 @@ window on the right.</p>
     side more room, or focus it with <kbd>Tab</kbd> and use the arrow keys; double-click it or press <kbd>Home</kbd>
     for half and half again. The split is remembered for the workspace and applies to every agent. With both open, click an icon to choose which
     one shows. Close it and the terminal takes the full width again.</li>
-  <li><strong>Signal map:</strong> under the list, a small map shows every agent as a dot in its status colour and
+  <li><strong>Signal map:</strong> under the list, the <span class="ui">Signal map</span> row counts the pairs with a
+    message on its way. Click it to open a small map; the choice is remembered. The map shows every agent as a dot in its status colour and
     an arrow for each pair with a message on its way. A moving arrow is a message being delivered or worked on; a
     dashed amber arrow pulses until you approve or deny the message. Messages from you or the team draw no arrow.
-    Click the map, or press <kbd>Tab</kbd> to reach it and <kbd>↵</kbd>, for a bigger view of the same map with every
+    Click the open map, or press <kbd>Tab</kbd> to reach it and <kbd>↵</kbd>, for a bigger view of the same map with every
     agent's name; click an agent there to show its card. The messages themselves are on the
     <span class="ui">Activity</span> tab. The map is hidden in a workspace with one agent.</li>
   <li><strong>Inspector:</strong> under the map is everything else about the selected agent: model, effort, limits
     and its team. To talk to the agent, type into its terminal.</li>
-  <li><strong>Collapse:</strong> the sidebar button at the top right of the main area folds the right column into a
+  <li><strong>Collapse:</strong> the sidebar button at the right end of the card's header folds the right column into a
     narrow rail, so the terminal gets the width. The rail keeps a status dot for every agent, marked when it needs
     you; click a dot to show that agent. Click the button again to bring back the list, map and inspector. The choice
     is remembered.</li>
-  <li><strong>Small screens:</strong> below about 800 pixels the list and inspector open with the
-    <span class="ui">Windows</span> button, so the terminal keeps the whole width.</li>
+  <li><strong>Small screens:</strong> at about 1000 pixels and below, the list, map and inspector open over the terminal
+    with the <span class="ui">Windows</span> button, so the terminal keeps the whole width. Click outside or press
+    <kbd>Esc</kbd> to close them.</li>
 </ul>
 <p>Switching windows never restarts a terminal: every agent's terminal keeps running while another one is shown.</p>
 <p>Sub-agents and verifiers do not get cards. They appear in the director's panel and on the
@@ -146,11 +148,13 @@ browser asks before leaving. Your agents keep running either way; only the view 
 it; the old name keeps working for agents that remember it.</p>
 <ul>
   <li><span class="ui">Overview</span>: engine and status, <span class="ui">Model</span> and <span class="ui">Effort</span>,
-    <span class="ui">Runs today</span>, and for a director its <span class="ui">Team</span> with live sub-agent cards.</li>
-  <li><span class="ui">Work</span>: <span class="ui">Latest run</span>, and under <span class="ui">Context</span> the
-    <span class="ui">View</span> and <span class="ui">SKILL</span> buttons. SKILL is the agent's playbook file, which you
-    can edit here.</li>
-  <li><span class="ui">Update playbook</span> (also under <span class="ui">Context</span>): a playbook is copied from
+    <span class="ui">Runs today</span>, and for a director its <span class="ui">Team</span>: one row per recent task with its state,
+    progress and age. Click a row for the details, and <span class="ui">Cancel</span> while it runs.
+    <span class="ui">Open Team tab</span> goes to the full list.</li>
+  <li>Four buttons in <span class="ui">Overview</span>: <span class="ui">Latest run</span>,
+    <span class="ui">Context summary</span>, <span class="ui">Playbook</span> (the agent's SKILL file, which you can edit
+    here) and <span class="ui">Update playbook</span>.</li>
+  <li><span class="ui">Update playbook</span>: a playbook is copied from
     its template once, when the agent is created, so sections the template gains later never reach it. This button
     rewrites it from the current <span class="ui">director</span> or <span class="ui">agent</span> template; the
     dialog guesses which one and lists the sections it will update, add and keep. The project details the agent

@@ -71,6 +71,34 @@ function toggleSide() {
 window.toggleSide = toggleSide;
 syncSideToggle();
 
+// ≤1000px cột phải là lớp phủ: nút Windows mở; Esc, bấm ra ngoài hoặc chọn một agent thì đóng.
+function sideOpen(on) {
+  $("ag-side").classList.toggle("open", on);
+  $("ag-side-btn").setAttribute("aria-expanded", on);
+}
+window.sideOpen = sideOpen;
+$("ag-side-btn").addEventListener("click", () => {
+  sideOpen(!$("ag-side").classList.contains("open"));
+  $("win-list").querySelector(".win-row.on")?.focus();
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest("#ag-side, #ag-side-btn, .drawer, .drawer-overlay, .modal-overlay")) sideOpen(false);
+});
+$("ag-side").addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !$("ag-side").classList.contains("open")) return;
+  sideOpen(false);
+  $("ag-side-btn").focus();
+});
+
+// Signal map gập/mở tại chỗ; class đặt từ localStorage ở script đầu index.html nên tải trang không chạy hoạt ảnh.
+function smToggle() {
+  const open = document.documentElement.classList.toggle("map-open");
+  try { localStorage.setItem("orch-map-open", open ? "1" : "0"); } catch { /* private mode */ }
+  $("sm-toggle").setAttribute("aria-expanded", open);
+}
+window.smToggle = smToggle;
+$("sm-toggle").setAttribute("aria-expanded", document.documentElement.classList.contains("map-open"));
+
 const SIGNAL_BADGE = { pending: "b-gray", approved: "b-blue", processing: "b-blue",
                        done: "b-green", failed: "b-red", denied: "b-red", blocked: "b-amber" };
 const RUN_BADGE = { ok: "b-green", error: "b-red", running: "b-blue" };
@@ -1223,11 +1251,11 @@ function renderWinList() {
   const list = winList();
   const keep = box.contains(document.activeElement) ? document.activeElement.dataset.nid : null;
   if (!list.length) {
-    box.innerHTML = `<span class="win-empty">No windows yet: spawn an agent and it shows up here.</span>`;
+    smPut("win-list", `<span class="win-empty">No windows yet: spawn an agent and it shows up here.</span>`);
     return;
   }
   const needs = needsYou(cvLast.signals);
-  box.innerHTML = list.map(({ nid, s, comps }) => {
+  smPut("win-list", list.map(({ nid, s, comps }) => {
     const running = s.subtasks?.active || 0;
     const extra = (needs.has(s.id) ? `<span class="needs-badge" title="A message waits for your approval">needs you</span>` : "")
       + (running ? `<span class="win-run" title="${running} sub-agent${running > 1 ? "s" : ""} running">${running} running</span>` : "")
@@ -1245,7 +1273,7 @@ function renderWinList() {
     const up = !s.playbook_outdated ? "" : `<button class="icon-btn on win-up" data-nid="up:${esc(s.id)}" data-name="${esc(s.name)}"
       onclick="pbOpen('${esc(s.id)}', this.dataset.name)" title="${tip}" aria-label="${tip}">${ic("refresh", "sm")}</button>`;
     return side || up ? `<div class="win-item">${row}${side}${up}</div>` : row;
-  }).join("");
+  }).join(""));
   if (keep) box.querySelector(`[data-nid="${CSS.escape(keep)}"]`)?.focus();
 }
 
@@ -1258,7 +1286,7 @@ function focusNode(nid) {
   if (!el) return;
   if (kind !== "s") compSel[sid] = kind;
   selectNode(sid);
-  if (matchMedia("(max-width: 800px)").matches) $("ag-side").classList.remove("open");
+  sideOpen(false);
   // remove + đọc offsetWidth = ép reflow, không thì nháy lại đúng card đó sẽ không chạy.
   for (const n of $("world").querySelectorAll(".node.found")) n.classList.remove("found");
   void el.offsetWidth;
@@ -1358,6 +1386,7 @@ async function setTermSid(sid, name, chosen, cli) {
     let msg = String(e);
     try { const j = JSON.parse(e); if (j && j.error) msg = j.error; } catch (_) {}
     alert("Could not pin that session: " + msg);
+    worldHtml = "";   // ô chọn đang hiện phiên không ghim được: lần vẽ sau phải dựng lại
   }
   await reconnectTerm(sid, name);
 }
@@ -1923,7 +1952,7 @@ function attachTerms() {
     }
     t.cli = slot.dataset.cli || "";   // đọc TRƯỚC startTerm (rAF chạy sau vòng render này)
     t.wsPath = slot.dataset.ws || "";
-    slot.appendChild(t.host);
+    if (t.host.parentNode !== slot) slot.appendChild(t.host);
   }
   // Rule: a terminal dies only when its slot left the DOM. Hidden windows keep their slot.
   for (const key of Object.keys(cvTerms)) if (!seen.has(key)) destroyTerm(key);
@@ -1980,10 +2009,12 @@ function agentCard(s, needsYou) {
     // phiên MỚI trong cùng cwd (nhãn nói rõ để không tưởng mất ngữ cảnh vì lỗi).
     const eng = engineOfModel(s.model);
     const cli = termCli[s.name] || eng;
-    const cliSel = `<select class="mini cli-sel" title="Which CLI runs in the terminal (session engine: ${eng}) — ✦ = a different engine, opens a NEW session in the same cwd"
+    const opts = { claude: `<option value="claude"${cli === "claude" ? " selected" : ""}>claude</option>`,
+                   agy: `<option value="agy"${cli === "agy" ? " selected" : ""}>agy</option>` };
+    const cliSel = `<select class="mini cli-sel" aria-label="CLI in this terminal: ${cli}"
+      title="This terminal runs ${cli}. Click to change it${cli === eng ? "" : ` (this agent's own CLI is ${eng})`}."
       onchange="setTermCli('${esc(s.id)}','${esc(s.name)}', this.value)">
-      ${["claude", "agy"].map((c) => `<option value="${c}"${c === cli ? " selected" : ""}
-        >${CLI_ICON[c]} ${c}${c === eng ? "" : " ✦"}</option>`).join("")}
+      ${Object.entries(opts).map(([c, o]) => c === eng ? o : `<optgroup label="Opens a new session">${o}</optgroup>`).join("")}
     </select>`;
     // Ghim PHIÊN để chat tiếp: mọi transcript của CLI này trong cwd của session, mới nhất trên
     // cùng. Danh sách chỉ nạp khi mở select (xem fillTermSessions). Ghim ăn cho cả run headless.
@@ -2125,13 +2156,13 @@ function pairBudget(s) {
   }).join("");
   const spent = pairs.some((p) => p.n >= PAIR_CAP);
   return `
-    <div class="insp-sec">
+    <div class="insp-sec" data-st="insp-pairs">
       <h4>Signal budget</h4>
       ${rows}
-      <div class="hint">${spent
-        ? "Out of turns — that agent has been told to report back to you instead of signalling. "
-        : ""}Resets when you give either side new work: a signal from the History tab, or
-        typing in its terminal. Also after ${windowLabel()} of silence.</div>
+      <details class="insp-help"><summary>${spent
+        ? "Out of turns: it reports to you instead" : "Resets when you give either side new work"}</summary>
+        <div>New work is a message from the Activity tab, or a line typed in either agent's terminal.
+          The count also resets after ${windowLabel()} of silence.</div></details>
     </div>`;
 }
 
@@ -2149,7 +2180,7 @@ function wsMove(s) {
   const others = WORKSPACES.filter((w) => w.id !== (s.workspace_id || "default") && w.status === "active");
   if (!others.length) return "";
   const id = encodeURIComponent(s.id);
-  return `<div class="insp-sec">
+  return `<div class="insp-sec" data-st="insp-ws">
     <h4>Workspace</h4>
     <select onchange="moveWorkspace('${id}','${esc(s.name)}', this.value, this.options[this.selectedIndex].text)"
       title="Move this agent so it can signal the agents in another workspace">
@@ -2167,7 +2198,7 @@ const wsLabel = (id) => (WORKSPACES.find((w) => w.id === id) || {}).name || id |
 // Quét transcript là việc của đĩa nên chỉ chạy khi người dùng bấm, không theo mỗi lần render.
 function sessCleanup(s, cli) {
   const rows = sessCache[sessKey(s.cwd || "", cli)];
-  const head = `<div class="insp-sec"><h4>${cli} sessions in this folder</h4>`;
+  const head = `<div class="insp-sec" data-st="insp-sess"><h4>${cli} sessions in this folder</h4>`;
   if (!(s.cwd || "").trim())
     return head + `<div class="hint">This agent has no working folder, so there is nothing to
       list.</div></div>`;
@@ -2224,10 +2255,16 @@ window.deleteCliSession = deleteCliSession;
 // Tab đang mở trong inspector. Biến module chứ không đọc từ DOM: renderInspector chạy lại mỗi lượt
 // refresh, đọc lại DOM là lần nào cũng về Overview.
 let inspTabSel = "overview";
-const INSP_TABS = ["overview", "work", "settings"];
+const INSP_TABS = ["overview", "settings"];
 function inspTab(name) {
   inspTabSel = INSP_TABS.includes(name) ? name : "overview";
   renderInspector();
+  // Hoạt ảnh gắn vào khung (không bị dựng lại) và chỉ ở đây: refresh dữ liệu không bao giờ phát lại nó.
+  const box = $("insp-body");
+  box.scrollTop = 0;
+  box.classList.remove("swap");
+  void box.offsetWidth;
+  box.classList.add("swap");
 }
 window.inspTab = inspTab;
 
@@ -2240,7 +2277,9 @@ function renderInspector() {
   $("insp-dot").className = "status-dot dot-" + esc(s.status);
   $("insp-name").textContent = s.name;
   $("insp-name").title = s.name;
-  $("insp-path").textContent = s.cwd || "no working folder";
+  // Hai phần: thư mục cha co lại (…), tên thư mục cuối luôn đọc được.
+  const [, dir, last] = (s.cwd || "").match(/^(.*?)([\\/]?[^\\/]+[\\/]*)$/) || ["", "", s.cwd || "no working folder"];
+  smPut("insp-path", `<span class="p-dir">${esc(dir)}</span><span class="p-end">${esc(last)}</span>`);
   $("insp-path").title = s.cwd || "";
   for (const t of INSP_TABS) {
     $("insp-tab-" + t).classList.toggle("on", t === inspTabSel);
@@ -2267,7 +2306,7 @@ function renderInspector() {
   // Tiêu đề = tin nhắn của signal đang xử lý (prompt của run mở đầu bằng khung vai, đọc không ra).
   const sig = run && (cvLast.signals || []).find((sg) => sg.id === run.signal_id);
   const title = sig ? sig.message.split("\n")[0] : run ? (run.prompt || "").split("\n")[0] || "Run #" + run.id : "";
-  const now = s.status !== "running" ? "" : `<div class="insp-now">
+  const now = s.status !== "running" ? "" : `<div class="insp-now" data-st="insp-now">
       <div class="insp-now-h">Working now <span>${run ? fmtAge(secsSince(run.started_at)) : ""}</span></div>
       <div class="insp-now-t" title="${esc(title)}">${esc(title || "A run is in progress")}</div>
       ${run ? `<button class="secondary" onclick="openRun(${run.id})">${ic("doc", "sm")} Watch run #${run.id}</button>` : ""}
@@ -2284,43 +2323,32 @@ function renderInspector() {
       </div>
     </div>
     ${now}
-    <div class="insp-sec">
+    <div class="insp-sec" data-st="insp-brain">
       <div class="insp-brain" role="group" aria-label="Model and effort">
         <label>Model ${modelSel(s, id)}</label>
         <label>Effort ${effortSel}</label>
       </div>
     </div>
-    <div class="insp-sec">${limit}</div>
+    <div class="insp-sec" data-st="insp-limit">${limit}</div>
+    <div class="insp-acts" data-st="insp-acts" role="group" aria-label="Runs and playbook">
+      <button class="secondary" onclick="openSessionRun('${esc(s.id)}')">${ic("clock", "sm")} Latest run</button>
+      <button class="secondary" onclick="viewCompact('${id}','${esc(s.name)}')"
+        title="What this agent kept when its context was last compacted, and its playbook">${ic("doc", "sm")} Context summary</button>
+      <button class="secondary" onclick="editSkill('${id}','${esc(s.name)}')"
+        title="Read or edit this agent's playbook file (SKILL.md)">${ic("book", "sm")} Playbook</button>
+      ${s.team ? "" : `<button class="secondary" onclick="pbOpen('${id}','${esc(s.name)}')"
+        title="Rewrite this playbook from the current role template, keeping what the agent wrote">${ic("refresh", "sm")} Update playbook</button>`}
+    </div>
 ${pairBudget(s)}
 ${inspTeamSec(s)}`,
-    work: () => `
-    <div class="insp-sec">
-      <h4>Runs</h4>
-      <div class="insp-row">
-        <button class="secondary" onclick="openSessionRun('${esc(s.id)}')">${ic("doc", "sm")} Latest run</button>
-      </div>
-    </div>
-    <div class="insp-sec">
-      <h4>Context</h4>
-      <div class="insp-row">
-        <button class="secondary" onclick="viewCompact('${id}','${esc(s.name)}')"
-          title="View this session's current context / SKILL">${ic("doc", "sm")} View</button>
-        <button class="secondary" onclick="editSkill('${id}','${esc(s.name)}')"
-          title="Edit this role's SKILL (upserts into .claude/skills in the project cwd)">${ic("book", "sm")} SKILL</button>
-      </div>
-      ${s.team ? "" : `<div class="insp-row"><button class="secondary" onclick="pbOpen('${id}','${esc(s.name)}')"
-          title="Rewrite this playbook from the current role template, keeping what the agent wrote">${ic("refresh", "sm")} Update playbook</button></div>`}
-    </div>`,
     settings: () => `
     ${wsMove(s)}
     ${sessCleanup(s, CLI_ICON[engine] ? engine : "claude")}
-    <div class="insp-sec insp-danger">
+    <div class="insp-sec insp-danger" data-st="insp-danger">
       <h4>Danger zone</h4>
-      <button class="danger" onclick="if(confirm('Remove session ${esc(s.name)} from Donezo?\\n\\nRuns, signals and audit records are kept.'))act('/api/sessions/${id}/unregister')">
+      <button class="danger" onclick="if(confirm('Remove session ${esc(s.name)} from Donezo?\\n\\nRuns, signals and audit records are kept.\\n\\nThe transcript belongs to the CLI, so it stays on this computer: Donezo cannot delete it.'))act('/api/sessions/${id}/unregister')">
         ${ic("back", "sm")} Unregister</button>
-      <div class="hint">There is no permanent delete: the transcript belongs to the CLI that
-        owns the session, so Donezo cannot wipe it. Unregister drops the session here
-        and keeps its runs, signals and audit records.</div>
+      <div class="hint">Its runs, signals and audit records are kept.</div>
     </div>`,
   };
   keepOpen($("insp-body"), () => { $("insp-body").innerHTML = tabs[inspTabSel](); });
@@ -2379,7 +2407,7 @@ function sigEdges(sessions, signals) {
 }
 
 function sigMapSvg(sessions, edges, big) {
-  const [W, H, rx, ry, r] = big ? [600, 360, 230, 135, 11] : [300, 112, 118, 36, 6];
+  const [W, H, rx, ry, r] = big ? [600, 360, 230, 135, 11] : [300, 124, 104, 40, 6];
   const n = sessions.length, pos = {}, sfx = big ? "b" : "s";
   sessions.forEach((s, i) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / n;   // thứ tự danh sách: vị trí không nhảy giữa các lần refresh
@@ -2395,7 +2423,7 @@ function sigMapSvg(sessions, edges, big) {
   }).join("");
   const dots = sessions.map((s) => {
     const [x, y] = pos[s.id], name = s.name || s.id, short = name.length > 14 ? name.slice(0, 13) + "…" : name;
-    const ly = y < H / 2 ? y - r - 6 : y + r + (big ? 16 : 11);
+    const ly = y < H / 2 ? y - r - 6 : y + r + (big ? 16 : 13);
     return `<g class="sm-n${s.id === selSid ? " sel" : ""}" data-sid="${esc(s.id)}"${big
       ? ` role="button" tabindex="0" aria-label="Show ${esc(name)}"` : ""}>
       <title>${esc(name)} · ${esc(s.status || "")}</title>
@@ -2414,13 +2442,13 @@ function smPut(id, html) { if (smKey[id] !== html) { smKey[id] = html; $(id).inn
 
 function renderSigMap() {
   const { sessions = [], signals = [] } = cvLast;
-  const btn = $("sig-map");
-  btn.hidden = sessions.length < 2;
-  if (btn.hidden) { if (!$("sm-modal").hidden) smClose(false); return; }
-  const edges = sigEdges(sessions, signals), w = edges.filter((e) => e.cls === "wait").length;
-  const cap = !edges.length ? "No messages in flight"
-    : [edges.length - w && `${edges.length - w} in flight`, w && `${w} waiting for you`].filter(Boolean).join(" · ");
-  smPut("sig-map", sigMapSvg(sessions, edges, false) + `<span class="sm-cap${w ? " need" : ""}">${cap}</span>`);
+  const sec = $("sm-sec");
+  sec.hidden = sessions.length < 2;
+  if (sec.hidden) { if (!$("sm-modal").hidden) smClose(false); return; }
+  const edges = sigEdges(sessions, signals), n = edges.length;
+  $("sm-n").textContent = n;
+  $("sm-n").title = `${n} link${n === 1 ? "" : "s"}: agents with a message on its way`;
+  smPut("sig-map", sigMapSvg(sessions, edges, false));
   if ($("sm-modal").hidden) return;
   smPut("sm-big", sigMapSvg(sessions, edges, true));
 }
@@ -2450,6 +2478,7 @@ function smModalEvent(e) {
 }
 window.smOpen = smOpen; window.smClose = smClose; window.smModalEvent = smModalEvent;
 
+let worldHtml = "";   // các card đã vẽ: giống hệt thì để nguyên DOM (terminal, focus, chấm nhấp nháy không bị dựng lại)
 function renderCanvas(sessions, signals) {
   cvLast = { sessions, signals };
   const world = $("world");
@@ -2469,8 +2498,7 @@ function renderCanvas(sessions, signals) {
   const splitFocus = document.activeElement && document.activeElement.classList.contains("split");
   if (!splitDrag) setSplit(st.split ?? 50);   // giữa lúc kéo: giữ giá trị đang kéo, đừng nạp lại từ store
   // MỌI session đều có card + .term-slot, kể cả card đang ẩn: slot rời DOM là attachTerms hủy terminal.
-  world.replaceChildren();
-  world.insertAdjacentHTML("afterbegin", sessions.map((s) => {
+  const html = sessions.map((s) => {
     const comps = myEditors.filter((c) => c.session === s.id).map((c) =>
       `<div class="comp" data-nid="editor:${esc(c.session)}">${editorCardHtml(c)}</div>`);
     if (openF[s.id] !== undefined)
@@ -2479,7 +2507,11 @@ function renderCanvas(sessions, signals) {
       + (comps.length ? splitHtml() : "") + agentCard(s, needs.has(s.id))
       + (comps.length ? `<div class="comps">${comps.join("")}</div>` : "")
       + `</div>`;
-  }).join(""));
+  }).join("");
+  if (html !== worldHtml) {
+    world.replaceChildren();
+    world.insertAdjacentHTML("afterbegin", worldHtml = html);
+  }
   for (const s of sessions)
     if (openF[s.id] !== undefined && !folderList[s.id] && !folderPrev[s.id]) folderGo(s.id, openF[s.id] || "");
   renderWinList();
@@ -3988,9 +4020,9 @@ function inspTeamSec(s) {
   if (!(s.subtasks && s.subtasks.total)) { inspView = []; return ""; }
   if (!INSP_TEAM || INSP_TEAM.sid !== s.id || Date.now() - INSP_TEAM.at > 2000) inspTeamLoad(s.id);
   const n = s.subtasks.active;
-  return `<div class="insp-sec" id="insp-team">
-      <h4>Team <span class="hint" style="margin:0;text-transform:none;letter-spacing:0;font-weight:500">
-        ${n ? `${n} active` : "nothing running"}</span></h4>
+  return `<div class="insp-sec" id="insp-team" data-st="insp-team">
+      <div class="insp-team-h"><h4>Team</h4><span class="hint">${n ? `${n} active` : "nothing running"}</span>
+        <button class="insp-link" onclick="switchTab('team')">Open Team tab</button></div>
       <div id="insp-team-list" class="insp-team">${inspTeamHtml(s.id)}</div>
     </div>`;
 }
@@ -4000,8 +4032,19 @@ function inspTeamHtml(sid) {
   const d = INSP_TEAM.data;
   inspView = d.subtasks;
   const more = d.total > d.subtasks.length ? `<div class="hint">${d.total - d.subtasks.length} older in the Team tab.</div>` : "";
-  return (d.subtasks.map((st, i) => stCard(st, i, "i")).join("")
+  return (d.subtasks.map(inspTeamRow).join("")
     || `<div class="hint">Nothing delegated yet.</div>`) + more;
+}
+
+// Một việc = một nút hai dòng; mọi thứ khác (kể cả Cancel) ở drawer.
+function inspTeamRow(s, i) {
+  const live = ST_ACTIVE.includes(s.status), since = live ? s.created_at : s.ended_at || s.updated_at;
+  const title = esc(s.title || s.brief.split("\n")[0] || s.id);
+  return `<div data-st="${esc(s.id)}"><button class="insp-st st-details" onclick="teamDetails(${i}, 'i')" aria-controls="drawer" title="${title}">
+    <span class="t">${title}</span>
+    <span class="m">${badge(s.cleaned ? "merged" : s.discarded ? "discarded" : esc(s.status), ST_BADGE[s.status])}
+      ${live ? stProg(stStages(s)) : ""}<span class="st-age" data-since="${esc(since)}"${live ? "" : ` data-ago="1"`}>${
+      fmtAge(secsSince(since))}${live ? "" : " ago"}</span></span></button></div>`;
 }
 
 async function inspTeamLoad(sid, force) {
@@ -4022,16 +4065,17 @@ async function inspTeamLoad(sid, force) {
 
 // Panel dựng lại mỗi lần refresh; <details> người dùng đang mở (findings, báo cáo) phải mở lại đúng
 // chỗ, không thì cứ vài giây là gập mất thứ họ đang đọc. Nút đang giữ focus cũng vậy.
+const FOCUSABLE = "button, summary, select, input";
 function keepOpen(box, rebuild) {
   const key = (d) => { const c = d.closest("[data-st]"); return c ? c.dataset.st + "|" + [...c.querySelectorAll("details")].indexOf(d) : ""; };
   const open = new Set([...box.querySelectorAll("details[open]")].map(key));
   const at = box.contains(document.activeElement) ? document.activeElement : null;
   const card = at && at.closest("[data-st]");
-  const nth = card ? [...card.querySelectorAll("button, summary")].indexOf(at) : -1;
+  const nth = card ? [...card.querySelectorAll(FOCUSABLE)].indexOf(at) : -1;
   rebuild();
   if (nth >= 0) {
     const el = box.querySelector(`[data-st="${CSS.escape(card.dataset.st)}"]`);
-    const b = el && el.querySelectorAll("button, summary")[nth];
+    const b = el && el.querySelectorAll(FOCUSABLE)[nth];
     if (b) b.focus({ preventScroll: true });
   }
   if (open.size) box.querySelectorAll("details").forEach((d) => { if (open.has(key(d))) d.open = true; });
@@ -4040,7 +4084,9 @@ function keepOpen(box, rebuild) {
 function inspShowTeam(sid) {
   inspTabSel = "overview";
   selectNode(sid);
-  requestAnimationFrame(() => { const el = $("insp-team"); if (el) el.scrollIntoView({ block: "start", behavior: "smooth" }); });
+  if ($("ag-side-btn").offsetParent) sideOpen(true);   // cửa sổ hẹp: panel nằm trong lớp phủ
+  requestAnimationFrame(() => { const el = $("insp-team"); if (el) el.scrollIntoView({ block: "start",
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); });
 }
 window.inspShowTeam = inspShowTeam;
 
@@ -4249,26 +4295,25 @@ const stBtn = (cls, fn, label, tip) => `<button class="${cls}" onclick="${fn}"${
 const stCanDiff = (s) => s.branch && !s.discarded && !s.cleaned;
 const stWas = {};   // các khâu ở lần dựng trước, để khâu vừa xong đầy lên một lần
 
-// sc = nơi card nằm: "t" tab Team (teamView), "i" panel của director (inspView), "d" việc đang mở trong
-// drawer. Nút gọi theo (vị trí, nơi) để hai danh sách khác thứ tự không bấm nhầm việc của nhau.
+// Nút gọi theo (vị trí, nơi): "t" card của tab Team (teamView), "i" hàng trong panel của director (inspView),
+// "d" việc đang mở trong drawer. Nhờ vậy hai danh sách khác thứ tự không bấm nhầm việc của nhau.
 // Mặt card chỉ có thứ cần để lướt; mọi thứ khác nằm trong drawer (teamDetails).
-function stCard(s, i, sc = "t") {
+function stCard(s, i) {
   const v = s.verdict || {};
   const live = ST_ACTIVE.includes(s.status);
-  const stages = stStages(s), was = stWas[sc + s.id];
-  stWas[sc + s.id] = stages;
+  const stages = stStages(s), was = stWas[s.id];
+  stWas[s.id] = stages;
   const lastLine = s.last ? `${EV_ICON[s.last.kind] || "·"} <span class="s" title="${esc(s.last.summary)}">${esc(s.last.summary)}</span>`
     : `<span class="s">${s.status === "queued" ? "Queued" : "starting…"}</span>`;
   const since = live ? s.created_at : s.ended_at || s.updated_at;
   const m = stModel(s);
-  const main = live ? stBtn("danger", `teamCancel(${i}, '${sc}')`, "Cancel")
-    : s.status === "passed" && stCanDiff(s) ? stBtn("secondary", `teamDiff(${i}, '${sc}')`, "Diff") : "";
+  const main = live ? stBtn("danger", `teamCancel(${i}, 't')`, "Cancel")
+    : s.status === "passed" && stCanDiff(s) ? stBtn("secondary", `teamDiff(${i}, 't')`, "Diff") : "";
   const state = s.status === "cancelled" ? "cancelled" : s.cleaned ? "merged" : s.discarded ? "discarded" : "";
   return `<article class="st-card s-${esc(s.status)}" data-st="${esc(s.id)}">
-    <div class="st-top">${sc === "i" ? badge(esc(s.status), ST_BADGE[s.status]) : ""}
-      <span class="st-chip">${esc(s.kind === "handoff" ? "handoff" : s.playbook)}</span></div>
+    <div class="st-top"><span class="st-chip">${esc(s.kind === "handoff" ? "handoff" : s.playbook)}</span></div>
     <div class="st-title">${esc(s.title || s.brief.split("\n")[0] || s.id)}</div>
-    ${live ? `<div class="st-live" id="${sc}stl-${i}">${lastLine}</div>
+    ${live ? `<div class="st-live" id="tstl-${i}">${lastLine}</div>
     ${stProg(stages, was)}` : ""}
     ${s.status === "verifying" && s.done_when ? `<div class="st-box"><div>Done means</div><p>${stLines(s.done_when, 2)}</p></div>` : ""}
     ${s.status === "failed" && (v.findings || v.evidence || s.reason) ? `<div class="st-box bad"><div>${v.verdict ? "Verifier found" : "Stopped"}</div>
@@ -4276,8 +4321,8 @@ function stCard(s, i, sc = "t") {
     ${m.line ? `<div class="st-line"${m.why ? ` title="Effort ${esc(m.why)}"` : ""}>${esc(m.line)}</div>` : ""}
     <div class="st-line">${stAttempt(s)}${since ? ` · <span class="st-age" data-since="${esc(since)}"${
       live ? ` title="Running for"` : ` data-ago="1" title="Finished"`}>${fmtAge(secsSince(since))}${live ? "" : " ago"}</span>` : ""}</div>
-    <div class="st-acts">${main}<button class="secondary st-details" onclick="teamDetails(${i}, '${sc}')" aria-controls="drawer">Details</button>${
-      state && !(sc === "i" && state === s.status) ? `<span class="st-state">${state}</span>` : ""}</div></article>`;
+    <div class="st-acts">${main}<button class="secondary st-details" onclick="teamDetails(${i}, 't')" aria-controls="drawer">Details</button>${
+      state ? `<span class="st-state">${state}</span>` : ""}</div></article>`;
 }
 
 // ── Chi tiết một việc, trong drawer bên phải ────────────────────────────────
@@ -4322,6 +4367,7 @@ function drRender() {
     s.status === "passed" && stCanDiff(s) && stBtn("secondary", "teamCopyMerge(0, 'd')", "Copy merge", "Copy the merge command"),
     !live && s.worktree && !s.discarded && !s.cleaned
       && stBtn("secondary", "teamDiscard(0, 'd')", "Discard", "Remove the worktree and delete its branch"),
+    live && drSc === "i" && stBtn("danger", "teamCancel(0, 'd')", "Cancel"),   // card của tab Team có nút này trên mặt
   ].filter(Boolean).join("");
   const facts = [
     ["Result", s.status === "passed" ? ["Director notified", s.cleaned ? "merged · cleaned up"
@@ -4462,13 +4508,12 @@ function teamForms() {
 // Live: dòng "đang làm gì" của card nhích theo từng bước run, không đợi refresh cả tab.
 function teamLive(ev) {
   const line = `${EV_ICON[ev.kind] || "·"} <span class="s" title="${esc(ev.summary)}">${esc(ev.summary)}</span>`;
-  for (const [sc, list] of [["t", TEAM && teamVisible() ? teamView : []], ["i", inspView]]) {
-    list.forEach((s, i) => {
-      if (ev.session !== s.session_id && ev.session !== s.verifier_id) return;
-      const el = document.getElementById(`${sc}stl-${i}`);
-      if (el) el.innerHTML = line;
-    });
-  }
+  if (!TEAM || !teamVisible()) return;
+  teamView.forEach((s, i) => {
+    if (ev.session !== s.session_id && ev.session !== s.verifier_id) return;
+    const el = document.getElementById(`tstl-${i}`);
+    if (el) el.innerHTML = line;
+  });
 }
 
 setInterval(() => {
