@@ -4377,7 +4377,11 @@ class _PosixPty:
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
     def close(self):
-        for fn in (lambda: os.kill(self.pid, 15), lambda: os.close(self.fd)):
+        # Số fd được cấp lại ngay: đóng lần hai là đóng PTY (hay socket) của người khác.
+        if self.fd < 0:
+            return
+        fd, self.fd = self.fd, -1
+        for fn in (lambda: os.kill(self.pid, 15), lambda: os.close(fd)):
             try:
                 fn()
             except OSError:
@@ -4996,6 +5000,105 @@ def terminal_writer(term, hooks):
     biết lúc rảnh, nên signal tới là server đóng terminal và chạy nền (_process_signal_locked)."""
     return {"kind": "terminal", "term": term, "hooks": hooks, "busy": True, "draft": 0, "typed": 0.0, "text": False,
             "lone": False, "asking": None, "compact": False, "sig": None, "run": None, "started": False, "evicted": False, "tag": ""}
+
+
+# ── Một terminal, nhiều cửa sổ (card của dashboard + mini view) ──────────────
+# Mỗi xterm tự đáp truy vấn của TUI: hai người xem là CLI nhận hai lời đáp, nên chỉ lấy của một.
+_TERM_REPLY_RE = re.compile(r"\x1b\[[?>]?[0-9;]*(?:R|c|n|t|\$y)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\")
+# Truy vấn nằm trong phần phát lại: để nguyên là xterm vào sau đáp một câu hỏi từ lâu rồi.
+_TERM_QUERY_RE = re.compile(rb"\x1b\[[>=]?0?c|\x1b\[\??[56]n|\x1b\[\?[0-9]+\$p|\x1b\[>0?q|\x1b\[\?u"
+                            rb"|\x1b\][0-9;]+;\?(?:\x07|\x1b\\)")
+_TERM_MODE_RE = re.compile(rb"\x1b\[\?([0-9;]+)([hl])")   # bracketed paste, alt screen, chuột…
+_REPLAY_CAP = 256 * 1024
+
+
+class TermShare:
+    """Một PTY và những cửa sổ đang xem nó. PTY chỉ có MỘT cỡ: người xem đứng cuối `views` (gõ hoặc
+    lấy focus gần nhất) quyết định. Người vào sau được phát lại đuôi output để thấy cùng màn hình."""
+
+    def __init__(self, term, cli=""):
+        self.term, self.cli = term, cli
+        self.views = {}           # websocket → {"lock", "size": (rows, cols), "mini"}
+        self.tail = bytearray()
+        self.modes = {}           # chế độ DEC mà đoạn đã cắt khỏi tail từng đặt
+        self.task = self.bye = None   # bye = (code, lý do) khi server tự đóng PTY
+        self.done = False
+
+    def accepts(self, cli, mini):
+        """Chỉ chia khi một trong các bên là mini view; hai tab dashboard vẫn đợi nhau như trước."""
+        return not self.done and cli in ("", self.cli) and (mini or all(v["mini"] for v in self.views.values()))
+
+    def record(self, data):
+        self.tail += data
+        if len(self.tail) <= _REPLAY_CAP:
+            return
+        cut = self.tail.find(b"\x1b", len(self.tail) - _REPLAY_CAP // 2)   # không cắt giữa một escape
+        cut = len(self.tail) - _REPLAY_CAP // 2 if cut < 0 else cut
+        for nums, on in _TERM_MODE_RE.findall(bytes(self.tail[:cut])):
+            for n in nums.split(b";"):
+                self.modes[n] = on
+        del self.tail[:cut]
+
+    def replay(self):
+        modes = b"".join(b"\x1b[?" + n + on for n, on in self.modes.items())
+        return b"\x1bc" + modes + _TERM_QUERY_RE.sub(b"", bytes(self.tail))
+
+    async def join(self, ws, mini):
+        first = self.replay() if self.tail else None
+        lock = asyncio.Lock()
+        async with lock:          # output mới xếp sau phần phát lại
+            # Đứng đầu dict: vào xem chưa phải là giành cỡ.
+            self.views = {ws: {"lock": lock, "size": None, "mini": mini}, **self.views}
+            if first:
+                await ws.send_bytes(first)
+
+    def leave(self, ws):
+        was_last = self.owns(ws)
+        if self.views.pop(ws, None) and was_last:
+            self._resize()
+
+    def owns(self, ws):
+        return next(reversed(self.views), None) is ws
+
+    def take(self, ws):
+        if ws in self.views and not self.owns(ws):
+            self.views[ws] = self.views.pop(ws)
+            self._resize()
+
+    def size(self, ws, rows, cols, focus):
+        if ws not in self.views:
+            return
+        self.views[ws]["size"] = (rows, cols)
+        if focus:
+            self.take(ws)
+        if self.owns(ws):
+            self._resize()
+
+    def _resize(self):
+        v = next(reversed(self.views.values()), None)
+        if v and v["size"]:
+            with contextlib.suppress(OSError, ValueError):
+                self.term.resize(*v["size"])
+
+    async def pump(self, loop, on_end):
+        term = self.term
+        while data := await loop.run_in_executor(_PTY_POOL, term.read):
+            self.record(data)
+            for ws, v in list(self.views.items()):
+                try:
+                    async with v["lock"]:
+                        # Một người xem: chờ nó như cũ (backpressure). Nhiều người: cái bị treo
+                        # không được đứng hình những cái còn lại.
+                        await asyncio.wait_for(ws.send_bytes(data), 10 if len(self.views) > 1 else None)
+                except Exception:  # noqa: BLE001 — WS đã đóng/treo
+                    self.leave(ws)
+                    with contextlib.suppress(Exception):
+                        await ws.close()
+        self.done = True
+        code, reason = self.bye or await on_end()
+        for ws in list(self.views):
+            with contextlib.suppress(Exception):
+                await ws.close(code=code, reason=reason)
 
 
 def note_terminal_input(w, data):
@@ -6399,48 +6502,65 @@ def build_app():
             await websocket.send_text(f"\r\n\x1b[33mEmbedded terminal unavailable\x1b[0m — {why}\r\n")
             await websocket.close(code=4403)
             return
-        if kind == "terminal" and sid in _WRITERS:
-            # Một người ghi mỗi transcript: client đợi rồi tự nối lại (xem connectTerm ở app.js).
-            busy = "Agent is working" if _WRITERS[sid]["kind"] == "run" else "Terminal is open in another tab"
-            await websocket.close(code=4409, reason=busy)
-            return
-        import team
-        cwd = (s.get("cwd") or "").strip() or str(Path.home())
-        env = dict(os.environ, TERM="xterm-256color", **(extra_env or {}))
-        argv = None
-        try:
-            argv = argv_for(s)
-            if kind == "terminal" and (note := team.gone_note(s)):
-                await websocket.send_text(f"\x1b[33m{note}\x1b[0m\r\n")
-            term = Pty(argv, cwd, env)
-        except Exception as e:  # noqa: BLE001 — CLI thiếu / ConPTY từ chối / cwd sai
-            await websocket.send_text(
-                f"\r\n\x1b[31mCould not start {argv[0] if argv else kind}\x1b[0m: {e}\r\n")
-            await websocket.close(code=4500)
-            return
-
+        mini = "mini" in websocket.query_params
+        held = _WRITERS.get(sid) if kind == "terminal" else None
+        if (held and held.get("share") and "restart" in websocket.query_params
+                and any(v["mini"] for v in held["share"].views.values())):
+            # Người dùng bấm nạp lại / đổi CLI / ghim phiên khác trong lúc mini view còn giữ PTY cũ:
+            # đóng nó, người xem kia nhận 4410 rồi tự vào lại PTY mới. Không có mini view thì giữ
+            # luật cũ: tab này không được giật terminal của tab kia.
+            held["share"].bye = (4410, "Terminal restarted")
+            del _WRITERS[sid]
+            held["term"].close()
+            terminal_closed(held)
+            held = None
         loop = asyncio.get_running_loop()
-        _PTYS[term.pid] = {"session": sid, "kind": kind}
-        # Chỉ terminal mở ĐÚNG hội thoại của card mới là người ghi; phiên mới (CLI khác engine) thì không.
-        w = terminal_writer(term, argv[0] == CLAUDE_BIN and "--settings" in argv) \
-            if kind == "terminal" and any(x in argv for x in (sid, s.get("resume_id")) if x) else None
-        if w:
-            w["tag"] = tag
-            _WRITERS[sid] = w
-
-        async def pump_out():
-            while True:
-                data = await loop.run_in_executor(_PTY_POOL, term.read)
-                if not data:
-                    break
-                await websocket.send_bytes(data)
-            if w and w["evicted"]:
-                await websocket.close(code=4409, reason="Agent is working")
+        if held:
+            share = held.get("share")
+            if not (share and share.accepts(websocket.query_params.get("cli", ""), mini)):
+                # Một người ghi mỗi transcript: client đợi rồi tự nối lại (xem connectTerm ở app.js).
+                busy = "Agent is working" if held["kind"] == "run" else "Terminal is open in another tab"
+                await websocket.close(code=4409, reason=busy)
                 return
-            await websocket.close(code=4001 if on_exit and await on_exit(sid, term.pid) else 1000)
+            term, w = share.term, held
+        else:
+            import team
+            cwd = (s.get("cwd") or "").strip() or str(Path.home())
+            env = dict(os.environ, TERM="xterm-256color", **(extra_env or {}))
+            argv = None
+            try:
+                argv = argv_for(s)
+                if kind == "terminal" and (note := team.gone_note(s)):
+                    await websocket.send_text(f"\x1b[33m{note}\x1b[0m\r\n")
+                term = Pty(argv, cwd, env)
+            except Exception as e:  # noqa: BLE001 — CLI thiếu / ConPTY từ chối / cwd sai
+                await websocket.send_text(
+                    f"\r\n\x1b[31mCould not start {argv[0] if argv else kind}\x1b[0m: {e}\r\n")
+                await websocket.close(code=4500)
+                return
 
-        out_task = asyncio.create_task(pump_out())
+            _PTYS[term.pid] = {"session": sid, "kind": kind}
+            # Chỉ terminal mở ĐÚNG hội thoại của card mới là người ghi; phiên mới (CLI khác engine) thì không.
+            w = terminal_writer(term, argv[0] == CLAUDE_BIN and "--settings" in argv) \
+                if kind == "terminal" and any(x in argv for x in (sid, s.get("resume_id")) if x) else None
+            cli = websocket.query_params.get("cli", "")
+            share = TermShare(term, cli if cli in TERMINAL_CLIS else cli_of_engine(engine_name_of_session(s)))
+            if w:
+                w["tag"] = tag
+                w["share"] = share
+                _WRITERS[sid] = w
+
+            async def on_end():
+                if w and w["evicted"]:
+                    return 4409, "Agent is working"
+                return (4001 if on_exit and await on_exit(sid, term.pid) else 1000), ""
+
+            share.task = asyncio.create_task(share.pump(loop, on_end))
+
         try:
+            # Trong try: socket đứt giữa lúc phát lại vẫn phải rời khỏi views, không thì PTY sống mãi.
+            # Người đầu tiên vào views trước khi pump kịp chạy (join không nhường loop khi chưa có gì).
+            await share.join(websocket, mini)
             while True:
                 raw = await websocket.receive_text()
                 try:
@@ -6448,31 +6568,40 @@ def build_app():
                 except json.JSONDecodeError:
                     continue
                 if msg.get("t") == "i":
+                    data = str(msg.get("d", ""))
+                    if _TERM_REPLY_RE.fullmatch(data):
+                        if not share.owns(websocket):
+                            continue
+                    elif data not in ("\x1b[I", "\x1b[O"):   # báo focus của xterm: không phải gõ
+                        share.take(websocket)
                     # id=94: người dùng đang gõ thẳng cho vai này = đang cầm lái → mốc reset trần
                     # ping-pong. Vai điều phối nhận việc qua terminal chứ không qua signal, không
                     # đánh dấu ở đây thì bộ đếm của chúng không bao giờ về 0.
                     # Chỉ khi NGƯỜI bấm Enter (is_user_typing): byte xterm tự đáp truy vấn TUI
                     # không được reset trần ping-pong.
                     # Editor (nvim) cũng đi qua đây nhưng Enter ở đó là sửa file, không phải giao việc.
-                    if kind == "terminal" and is_user_typing(msg.get("d")):
+                    if kind == "terminal" and is_user_typing(data):
                         note_human_touch(s.get("name"), s.get("workspace_id"))
                     if w:
-                        note_terminal_input(w, msg.get("d"))
-                    term.write(str(msg.get("d", "")).encode("utf-8"))
+                        note_terminal_input(w, data)
+                    term.write(data.encode("utf-8"))
                 elif msg.get("t") == "r":
                     try:
-                        term.resize(int(msg.get("r", 24)), int(msg.get("c", 80)))
-                    except (OSError, ValueError):
+                        share.size(websocket, int(msg.get("r", 24)), int(msg.get("c", 80)), bool(msg.get("f")))
+                    except ValueError:
                         pass
         except Exception:  # noqa: BLE001 — WS đóng/lỗi đều đi đường dọn dẹp chung
             pass
         finally:
-            out_task.cancel()
-            term.close()
-            _PTYS.pop(term.pid, None)
-            if w and _WRITERS.get(sid) is w:
-                del _WRITERS[sid]
-                terminal_closed(w)
+            share.leave(websocket)
+            if not share.views:   # người xem cuối đi mới đóng PTY
+                if share.task:
+                    share.task.cancel()
+                term.close()
+                _PTYS.pop(term.pid, None)
+                if w and _WRITERS.get(sid) is w:
+                    del _WRITERS[sid]
+                    terminal_closed(w)
 
     async def api_perf(request: Request):
         try:

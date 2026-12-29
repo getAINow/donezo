@@ -22,6 +22,7 @@
     // empty = the shell knows it has no agent, so there is nothing to wait for.
     var q = new URLSearchParams(location.search);
     if (q.has("pane")) document.documentElement.classList.add("pane");
+    else if (q.has("mini")) document.documentElement.classList.add("mini");
     if (q.has("pane") && !q.has("empty")) document.documentElement.classList.add("ws-loading");
     // Sidebar rail cũng phải quyết trước paint, không thì sidebar rộng chớp lên rồi mới thu.
     var root = document.documentElement, mq = matchMedia("(max-width: 900px)");
@@ -92,6 +93,23 @@
   /* Pane mode (?pane=1): document chạy TRONG iframe của shell → không có chrome riêng,
      không có màn Home, không có pane lồng pane. */
   .pane .sidebar, .pane #ws-list-view, .pane #panes, .pane .page { display: none; }
+  /* Mini view (?mini=1): a status row and one terminal, nothing else of the dashboard. */
+  #mini, #mini [hidden] { display: none; }
+  .mini body > :not(#mini) { display: none !important; }
+  .mini #mini { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+  .mini-bar { flex: none; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px;
+    border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .mini-bar select.mini-agent { flex: 0 100 220px; min-width: 72px; height: 26px; padding: 0 4px; font-size: 12px; }
+  .mini-bar #mini-state, .mini-bar #mini-run { flex: 0 1 auto; overflow: hidden; }  /* give way after the picker */
+  .mini-bar button { flex: none; height: 24px; padding: 0 8px; font-size: 11px; }
+  .mini-bar button.needs-badge { margin-left: auto; border: 0; color: var(--accent-fg); background: var(--amber-ink); }
+  .mini-main { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+  /* Terminals of agents shown earlier stay stacked underneath, with their size. */
+  .mini-main .term-slot { position: absolute; inset: 0; height: auto; }
+  .mini-main .term-slot[inert] { visibility: hidden; }
+  /* FitAddon counts the parent's padding as room, so the gap is an inset: no clipped last row. */
+  .mini-main .term-host { position: absolute; inset: 4px 0 4px 8px; height: auto; padding: 0; }
+  .mini-empty { margin: auto; padding: 16px; text-align: center; color: var(--muted); }
   main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
   /* Icon sprite: <svg class="ic"><use href="#i-play"/></svg> */
@@ -1391,6 +1409,19 @@
 </head>
 <body>
 
+<!-- MINI · /?mini=1: everything this mode shows (miniRender in app.js) -->
+<div id="mini">
+  <div class="mini-bar">
+    <select id="mini-agent" class="mini-agent" aria-label="Agent" hidden></select>
+    <span id="mini-state"></span>
+    <span id="mini-run" class="badge b-blue" title="Sub-agents of this agent working now" hidden></span>
+    <button id="mini-act" class="secondary" onclick="miniAct()" hidden></button>
+    <button id="mini-need" class="needs-badge" title="Open Donezo's Home" onclick="openMain()" hidden></button>
+  </div>
+  <div id="mini-term" class="mini-main"></div>
+  <div id="mini-empty" class="mini-empty" hidden>No agents yet. Create one in Donezo.<br><br>
+    <button class="primary" onclick="openMain()">Open Donezo</button></div>
+</div>
 <!-- PANE · loading screen until every terminal of the workspace is open (wsLoadTick in app.js) -->
 <div id="ws-load" class="ws-load">
   <div class="wl-box">

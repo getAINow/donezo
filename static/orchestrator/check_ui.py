@@ -1456,6 +1456,35 @@ check("the workspace tabs are centred in the top bar",
       ) if not ok},
       "see the #hdr-ws rule in index.html")
 
+# 28 · The mini view (/?mini=1): only a status row and one agent's terminal. check_single_writer.py
+# case 21 covers the shared PTY behind it.
+head = HTML.split("</head>", 1)[0]
+check("the mini view shows nothing of the dashboard but its own block",
+      {what for what, ok in (
+          ("<head> marks <html class=mini> before paint", 'classList.add("mini")' in head),
+          ("everything but #mini is hidden", ".mini body > :not(#mini) { display: none !important; }" in style),
+          ("#mini is hidden everywhere else", "#mini, #mini [hidden] { display: none; }" in style),
+          ("the card's terminal says it is the mini view", '(MINI ? "&mini=1" : "")' in JS),
+          ("Reload restarts a PTY another window shares", '"&restart=1"' in JS),
+          ("selecting an agent in the dashboard is remembered",
+           "noteAgent(sid)" in JS.split("\nfunction focusNode(", 1)[-1].split("\n}\n", 1)[0]
+           and "noteAgent(card.dataset.sid)" in JS),
+          ("one openMain() the desktop launcher can override", "window.openMain = " in JS),
+          ("switching agents keeps the other terminals", "destroyTerm" not in (js_fn("miniTerm") if "function miniTerm(" in JS else "destroyTerm")),
+          ("agent names reach the picker as text", "new Option(a.name, a.id)" in JS),
+      ) if not ok},
+      "see the Mini view section of app.js and the .mini rules in index.html")
+pick = re.search(r"const miniPickAgent = .*?;\n", JS, re.S)
+js = (pick.group(0) if pick else "") + """const a = [{ id: "x" }, { id: "y" }, { id: "z" }];
+console.log([miniPickAgent(a, "z", "y"), miniPickAgent(a, "", "y"), miniPickAgent(a, "gone", "gone"),
+  miniPickAgent([], "z", "y")].map((s) => s && s.id).join());"""
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    check("the mini view shows &agent=, else the last selected agent, else the first",
+          set() if r.stdout.strip() == "z,y,x," else {r.stdout.strip() or r.stderr[-300:]}, "see miniPickAgent")
+except FileNotFoundError:
+    pass
+
 if fails:
     print("\n" + "\n\n".join(fails))
     sys.exit(1)
