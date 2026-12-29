@@ -19,6 +19,7 @@ What can go wrong quietly:
 """
 import asyncio
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -71,6 +72,22 @@ signal_mcp._INPROC = True
 def git(*args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
                           encoding="utf-8").stdout.strip()
+
+
+def _norm(path):
+    # git prints C:/Users/runneradmin/…, Python holds C:\Users\RUNNER~1\…: same folder
+    return os.path.normcase(os.path.realpath(path))
+
+
+def listed(porcelain, path, norm=_norm):
+    """Is `path` one of the worktrees in `git worktree list --porcelain` output?"""
+    return norm(path) in {norm(line[9:]) for line in porcelain.splitlines() if line.startswith("worktree ")}
+
+
+_nt = lambda p: ntpath.normcase(ntpath.normpath(p))     # the Windows rules, runnable anywhere
+_out = "worktree C:/Users/x/repo4-wt\nHEAD 0\n"
+assert listed(_out, r"c:\Users\x\repo4-wt", _nt)
+assert not listed(_out, r"C:\Users\x\repo4", _nt) and not listed(_out, r"C:\Users\x\other-wt", _nt)
 
 
 REPO = TMP / "repo"
@@ -280,7 +297,7 @@ async def main():
     check("n(g) a run with no commit: 'no changes to merge', its worktree and branch removed at once",
           "no changes to merge" in msgs[0] and "git merge" not in msgs[0] and wf["worktree"] == ""
           and not (TMP / "worktrees" / wf["id"]).exists() and git("branch", "--list", f"orch/{wf['id']}", cwd=REPO) == ""
-          and str(TMP / "worktrees" / wf["id"]) not in git("worktree", "list", cwd=REPO), (msgs, wf["worktree"]))
+          and not listed(git("worktree", "list", "--porcelain", cwd=REPO), TMP / "worktrees" / wf["id"]), (msgs, wf["worktree"]))
     check("a) a recorded done does not advance the run mid-turn",
           all(st == "running" and same for role, *_, st, _s, same in RESPONSES if role.startswith("a")),
           RESPONSES)
@@ -794,7 +811,7 @@ async def main():
           seen4.get("b1", [None])[0] == before and seen4.get("b2", [None])[0] == before, seen4)
     check("n(a) …and after it", folder_state() == before, folder_state()[:3])
     check("n) the run's worktree is listed during the run and the roles work in it on the run branch",
-          all(f"worktree {wt}" in seen4[t][1] and seen4[t][2] == wt and seen4[t][3] == br for t in ("b1", "b2")),
+          all(listed(seen4[t][1], wt) and seen4[t][2] == wt and seen4[t][3] == br for t in ("b1", "b2")),
           {t: seen4[t][1:] for t in seen4 if t != "dspawn"})
     log = git("log", "--reverse", "--format=%H", f"{before[0]}..{br}", cwd=REPO4).split()
     c1 = git("log", "-1", "--format=%H", br, "--", "one.py", cwd=REPO4)
@@ -827,7 +844,7 @@ async def main():
     team.sweep_merged()
     check("n(d) after that merge the sweep removes the run's worktree and branch",
           not Path(wt).exists() and git("branch", "--list", br, cwd=REPO4) == ""
-          and wt not in git("worktree", "list", cwd=REPO4) and workflow.get_run(run4["id"])["worktree"] == "",
+          and not listed(git("worktree", "list", "--porcelain", cwd=REPO4), wt) and workflow.get_run(run4["id"])["worktree"] == "",
           git("worktree", "list", cwd=REPO4))
     check("n(d) …and the run's merged sub-agents with it",
           all(team.get_subtask(x["id"])["cleaned"] and not Path(x["worktree"]).exists() for x in (s1, s2)))
