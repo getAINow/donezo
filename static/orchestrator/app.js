@@ -207,53 +207,6 @@ async function viewCompact(id, name) {
 }
 window.viewCompact = viewCompact;
 
-// Editor SKILL của role trong drawer: đọc SKILL hiện tại, sửa, upsert.
-// Upsert ghi MỘT nội dung vào root của MỌI CLI (.claude / .agents) — mỗi CLI chỉ đọc
-// thư mục của mình. Liệt kê đủ ba và đánh dấu cái mà engine của card đang đọc: hiện mỗi đường
-// .claude thì card agy nhìn vào tưởng Upsert ghi sai chỗ.
-async function editSkill(id, name) {
-  openRunId = null;
-  $("dr-title").textContent = `SKILL · ${name}`;
-  $("dr-badge").innerHTML = "";
-  $("dr-body").innerHTML = `<div class="empty">Reading SKILL…</div>`;
-  $("drawer").classList.add("open");
-  $("drawer-overlay").classList.add("open");
-  try {
-    const r = await api(`/api/sessions/${id}/skill`);
-    const paths = r.paths || { claude: r.path };
-    $("dr-body").innerHTML = `
-      <div class="ev system"><div class="k">📘 paths</div><div class="s">${
-        Object.entries(paths).map(([c, p]) =>
-          `<div class="sk-path${c === r.cli ? " on" : ""}"
-             title="${c === r.cli ? "this card's CLI reads this one" : c + " reads this one"}"
-            >${CLI_ICON[c] || ""} ${esc(c)} <span class="mono">${esc(p)}</span></div>`).join("")
-      }</div></div>
-      <textarea id="skill-ta" class="skill-ta" spellcheck="false"
-        placeholder="No SKILL yet — paste SKILL.md content here and press Upsert."></textarea>
-      <div class="skill-save">
-        <button onclick="saveSkill('${id}')">💾 Upsert SKILL</button>
-        <span id="skill-msg" class="hint"></span>
-      </div>`;
-    $("skill-ta").value = r.skill || "";
-  } catch (e) {
-    $("dr-body").innerHTML = `<div class="empty" style="color:var(--red)">Could not read SKILL: ${esc(e)}</div>`;
-  }
-}
-window.editSkill = editSkill;
-
-async function saveSkill(id) {
-  const content = $("skill-ta").value;
-  const msg = $("skill-msg");
-  if (!content.trim()) { msg.textContent = "SKILL is empty — nothing written."; return; }
-  msg.textContent = "Writing…";
-  try {
-    const r = await api(`/api/sessions/${id}/skill`, "POST", { content });
-    const cs = Object.keys(r.paths || { claude: r.path });
-    msg.textContent = `✔ Wrote ${r.bytes.toLocaleString()} bytes for ${cs.join(", ")}`;
-  } catch (e) { console.error(e); msg.textContent = "Write failed: " + e; }
-}
-window.saveSkill = saveSkill;
-
 // Xóa 1 signal đã kết thúc + audit log (runs/run_events) của nó. Có confirm vì phá hủy.
 async function deleteSignal(id) {
   if (!confirm(`Delete signal #${id} and its entire audit log? This cannot be undone.`)) return;
@@ -1192,26 +1145,23 @@ function wsQuery() { return currentWS ? "?workspace_id=" + encodeURIComponent(cu
 // Main area shows the selected agent's card; every other card
 // stays in the DOM, stacked and hidden, so its terminal keeps its socket and its size. The right
 // column lists every window and holds the inspector. Store per workspace: sel,
-// folders, split (old pos/view/grid/tiles/seen entries are ignored and dropped on save).
+// split (old pos/view/grid/tiles/seen/folders entries are ignored and dropped on save).
 
 const cvStoreKey = () => "orch-canvas." + (currentWS || "default");
 function cvLoad() {
   try { return JSON.parse(localStorage.getItem(cvStoreKey())) || {}; } catch { return {}; }
 }
 function cvSave(patch) {
-  const { pos, view, grid, tiles, seen, ...st } = { ...cvLoad(), ...patch };   // khóa của bản cũ (canvas, Grid), bỏ đi
+  const { pos, view, grid, tiles, seen, folders, ...st } = { ...cvLoad(), ...patch };   // khóa của bản cũ (canvas, Grid), bỏ đi
   try { localStorage.setItem(cvStoreKey(), JSON.stringify(st)); } catch { /* full/private mode */ }
 }
 
 // Mọi "cửa sổ" của workspace này, mỗi agent một phần tử: terminal của session, kèm `comps` là
-// editor/thư mục đang mở của chính nó (vẽ thành nút icon trên cùng dòng).
+// editor đang mở của chính nó (vẽ thành nút icon trên cùng dòng).
 function winList() {
-  const openF = folderMap();
   return (cvLast.sessions || []).map((s) => {
     const comps = editorCards.filter((c) => c.session === s.id)
       .map((c) => ({ nid: "editor:" + s.id, kind: "Editor", icon: "edit", sub: c.cwd || "" }));
-    if (openF[s.id] !== undefined)
-      comps.push({ nid: "folder:" + s.id, kind: "Folder", icon: "folder", sub: s.cwd || "" });
     return { nid: "s:" + s.id, s, comps };
   });
 }
@@ -1249,14 +1199,12 @@ function renderWinList() {
   if (keep) box.querySelector(`[data-nid="${CSS.escape(keep)}"]`)?.focus();
 }
 
-// Hiện cửa sổ nid ("s:<sid>", "editor:<sid>", "folder:<sid>"): chọn agent, đưa nó lên khung chính,
+// Hiện cửa sổ nid ("s:<sid>", "editor:<sid>"): chọn agent, đưa nó lên khung chính,
 // nháy một cái. Một hàm cho mọi lối vào: hàng trong danh sách, palette, nút Show của #attn.
-const compSel = {};   // sid → "editor" | "folder": companion đang hiện khi mở cả hai
 function focusNode(nid) {
-  const i = nid.indexOf(":"), kind = nid.slice(0, i), sid = nid.slice(i + 1);
+  const sid = nid.slice(nid.indexOf(":") + 1);
   const el = $("world").querySelector(`.node[data-nid="s:${CSS.escape(sid)}"]`);
   if (!el) return;
-  if (kind !== "s") compSel[sid] = kind;
   selectNode(sid);
   if (matchMedia("(max-width: 800px)").matches) $("ag-side").classList.remove("open");
   // remove + đọc offsetWidth = ép reflow, không thì nháy lại đúng card đó sẽ không chạy.
@@ -1604,7 +1552,6 @@ window.reconnectTerm = reconnectTerm;
 let editorCards = [];   // [{open, session, name, cwd, persistent}] từ /api/editor
 
 async function openEditor(sid) {
-  compSel[sid] = "editor";
   try {
     await api("/api/editor/open", "POST", { session: sid });
     await refreshAll();
@@ -1612,195 +1559,12 @@ async function openEditor(sid) {
 }
 window.openEditor = openEditor;
 
-// Mở thư mục bằng trình quản lý file CỦA OS. Không còn là hành vi mặc định của nút trên card —
-// cửa sổ Finder/Explorer mở ra là ra khỏi orchestrator, và trên máy remote thì chẳng mở gì. Giữ
-// lại thành một nút trong header card thư mục, cho lúc thật sự cần cửa sổ của OS (kéo file ra,
-// mở bằng app khác). Không refreshAll: server không đổi state nào cả.
+// Mở thư mục của session bằng trình quản lý file CỦA OS. Không refreshAll: server không đổi state.
 async function openFolder(sid) {
   try { await api("/api/folder/open", "POST", { session: sid }); }
   catch (e) { alert("Could not open the folder: " + e); }
 }
 window.openFolder = openFolder;
-
-// ── Card thư mục (duyệt project NGAY TRONG dashboard) ───────────────────────
-// Khác card editor — cái đó là một phiên tmux thật trên server, nên phải hỏi /api/editor xem cái
-// nào đang mở. Card này KHÔNG có state nào ở server: mở/đóng và thư mục đang đứng nằm trong store
-// canvas của workspace, nên F5 hay đổi pane vẫn về đúng chỗ, và đóng card không gọi API nào.
-// Server chỉ trả lời hai câu hỏi (liệt kê / đọc file) và KHOÁ mọi đường dẫn trong cwd của session.
-let folderList = {};   // sid → listing đang hiện (cache: SSE re-render không được nháy)
-let folderPrev = {};   // sid → {name, kind, ...} đang xem trước; không có = đang xem cây
-
-const folderMap = () => cvLoad().folders || {};
-const fldJoin = (rel, name) => (rel ? rel + "/" + name : name);
-const fldUp = (rel) => rel.split("/").slice(0, -1).join("/");
-
-function fmtBytes(n) {
-  if (n < 1024) return n + " B";
-  if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
-  return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
-}
-
-function folderStore(sid, rel) {
-  const f = { ...folderMap() };
-  if (rel === null) delete f[sid]; else f[sid] = rel;
-  cvSave({ folders: f });
-}
-
-function openFolderCard(sid) {
-  compSel[sid] = "folder";
-  folderStore(sid, folderMap()[sid] || "");
-  renderCanvas(cvLast.sessions, cvLast.signals);
-}
-window.openFolderCard = openFolderCard;
-
-function closeFolderCard(sid) {
-  folderStore(sid, null);
-  delete folderList[sid];
-  delete folderPrev[sid];
-  renderCanvas(cvLast.sessions, cvLast.signals);
-}
-window.closeFolderCard = closeFolderCard;
-
-// Đi tới một thư mục. `rel` LUÔN tương đối so với cwd của session — server chặn mọi thứ trỏ ra
-// ngoài, nên client không phải tự canh biên.
-async function folderGo(sid, rel) {
-  delete folderPrev[sid];
-  folderStore(sid, rel);
-  try {
-    folderList[sid] = await api("/api/folder/list?session=" + encodeURIComponent(sid)
-      + (rel ? "&path=" + encodeURIComponent(rel) : ""));
-  } catch (e) {
-    folderList[sid] = { rel, dirs: [], files: [], error: String(e) };
-  }
-  folderPaint(sid);
-}
-window.folderGo = folderGo;
-
-// Xem trước một file. Ảnh thì <img> tải thẳng qua chính endpoint này; file chữ đọc ra text; file
-// nhị phân server trả JSON {binary:true} — đừng dội byte rác vào DOM.
-async function folderOpenFile(sid, rel, name) {
-  const url = "/api/folder/file?session=" + encodeURIComponent(sid)
-            + "&path=" + encodeURIComponent(rel);
-  folderPrev[sid] = { name, kind: "text", text: "Loading…" };
-  folderPaint(sid);
-  try {
-    const r = await fetch(url);
-    if (!r.ok) throw await r.text();
-    const ct = r.headers.get("content-type") || "";
-    if (ct.startsWith("image/")) folderPrev[sid] = { name, kind: "image", url };
-    else if (ct.includes("application/json")) {
-      const j = await r.json();
-      folderPrev[sid] = { name, kind: "binary", size: j.size || 0 };
-    } else {
-      const cut = r.headers.get("X-Orch-Truncated") === "1";
-      folderPrev[sid] = { name, kind: "text", text: await r.text(), cut };
-    }
-  } catch (e) {
-    folderPrev[sid] = { name, kind: "text", text: "Could not read it — " + e };
-  }
-  folderPaint(sid);
-}
-
-// Click trong card đi qua MỘT listener ủy quyền (cắm ở cvInit): path nằm ở data-attribute, không
-// nhồi vào inline onclick — một dấu nháy trong tên file là đủ phá cả attribute. Cùng lý do với
-// picker Working dir ở form spawn.
-function folderClick(ev) {
-  const el = ev.target.closest("[data-fdir], [data-ffile], [data-freload]");
-  if (!el) return;
-  const card = el.closest("[data-fld]");
-  if (!card) return;
-  const sid = card.dataset.fld;
-  // Reload lấy thư mục đang đứng TỪ STORE, không từ attribute: attribute ở header là thứ dễ cũ.
-  if (el.dataset.freload !== undefined) folderGo(sid, folderMap()[sid] || "");
-  else if (el.dataset.fdir !== undefined) folderGo(sid, el.dataset.fdir);
-  else folderOpenFile(sid, el.dataset.ffile, el.dataset.fname || "");
-}
-
-// Breadcrumb + tooltip đường dẫn nằm ở HEADER, tức NGOÀI .fld-body. Vẽ lại mỗi mình body là đi
-// sâu vào thư mục con mà đường dẫn trên card vẫn đứng ở gốc — đã dính đúng lỗi này một lần.
-function folderPaint(sid) {
-  const box = document.querySelector(`[data-fbody="${CSS.escape(sid)}"]`);
-  if (box) box.innerHTML = folderBodyHtml(sid);
-  const cr = document.querySelector(`[data-fcrumb="${CSS.escape(sid)}"]`);
-  if (cr) cr.innerHTML = folderCrumbHtml(sid);
-  const hd = document.querySelector(`[data-fhead="${CSS.escape(sid)}"]`);
-  if (hd) hd.title = folderPath(sid);
-}
-
-// Đường dẫn đang đứng. Nguồn sự thật là listing của server (nó trả root + rel); chưa nạp xong thì
-// tạm dùng cwd của session + rel đã lưu, để card không nháy một cái tiêu đề rỗng.
-function folderPath(sid, fallbackCwd) {
-  const d = folderList[sid] || {};
-  const root = String(d.root || fallbackCwd
-    || ((cvLast.sessions || []).find((s) => s.id === sid) || {}).cwd || "").replace(/[\\/]+$/, "");
-  const rel = d.rel !== undefined ? d.rel : (folderMap()[sid] || "");
-  return root + (rel ? "/" + rel : "");
-}
-
-function folderCrumbHtml(sid, fallbackCwd) {
-  const full = folderPath(sid, fallbackCwd);
-  const d = folderList[sid] || {};
-  const rel = d.rel !== undefined ? d.rel : (folderMap()[sid] || "");
-  const root = rel ? full.slice(0, full.length - rel.length - 1) : full;
-  // Gốc hiện TÊN thư mục project, không phải đường dẫn đầy đủ: người dùng không lập trình không
-  // cần đọc /home/…, và card thì hẹp. Đường dẫn đầy đủ vẫn ở tooltip của header.
-  const segs = [root.split(/[\\/]/).pop() || root, ...(rel ? rel.split("/") : [])];
-  return segs.map((seg, i) =>
-    `<button data-fdir="${esc(segs.slice(1, i + 1).join("/"))}"
-      title="Back to this folder">${esc(seg)}</button>`).join(`<span class="sep">/</span>`);
-}
-
-function folderBodyHtml(sid) {
-  const pv = folderPrev[sid];
-  const d = folderList[sid];
-  const back = (rel, label) =>
-    `<div class="fld-item up" data-fdir="${esc(rel)}">${ic("back", "sm")} ${esc(label)}</div>`;
-  if (pv) {
-    const home = back(d ? d.rel : "", "back to the folder");
-    if (pv.kind === "image")
-      return home + `<div class="fld-prev"><img src="${esc(pv.url)}" alt=""></div>`;
-    if (pv.kind === "binary")
-      return home + `<div class="fld-note">${esc(pv.name)} is not a text file
-        (${fmtBytes(pv.size)}) — use the ${ic("window", "sm")} button to open this folder in your
-        file manager.</div>`;
-    return home + `<div class="fld-prev"><pre>${esc(pv.text)}</pre></div>`
-      + (pv.cut ? `<div class="fld-note">Only the first 2 MB are shown.</div>` : "");
-  }
-  if (!d) return `<div class="fld-note">Loading…</div>`;
-  if (d.error) return `<div class="fld-note">Could not read this folder — ${esc(d.error)}</div>`;
-  const rows = d.dirs.map((x) =>
-      `<div class="fld-item" data-fdir="${esc(fldJoin(d.rel, x.name))}">${ic("folder", "sm")}
-        <span class="nm">${esc(x.name)}</span></div>`)
-    .concat(d.files.map((f) =>
-      `<div class="fld-item" data-ffile="${esc(fldJoin(d.rel, f.name))}"
-        data-fname="${esc(f.name)}">${ic("doc", "sm")}
-        <span class="nm">${esc(f.name)}</span>
-        <span class="sz">${fmtBytes(f.size)}</span>
-        <span class="mt">${esc((f.mtime || "").replace("T", " "))}</span></div>`));
-  return (d.rel ? back(fldUp(d.rel), "..") : "")
-    + (rows.join("") || `<div class="fld-note">This folder is empty.</div>`)
-    + (d.truncated ? `<div class="fld-note">Only the first 500 entries are listed.</div>` : "");
-}
-
-function folderCardHtml(s) {
-  const sid = esc(s.id);
-  return `<div class="agent-card folder-card" data-fld="${sid}">
-    <div class="node-head folder-head" data-fhead="${sid}"
-      title="${esc(folderPath(s.id, s.cwd))}">
-      <span class="fld-ic">${ic("folder", "sm")}</span>
-      <span class="fld-crumb" data-fcrumb="${sid}">${folderCrumbHtml(s.id, s.cwd)}</span>
-      <span class="spacer"></span>
-      <button class="icon-btn" data-freload=""
-        title="Reload this folder">${ic("refresh", "sm")}</button>
-      <button class="icon-btn" onclick="openFolder('${sid}')"
-        title="Open this folder in your computer's own file manager instead">
-        ${ic("window", "sm")}</button>
-      <button class="icon-btn danger" onclick="closeFolderCard('${sid}')"
-        title="Close this folder card">${ic("x", "sm")}</button>
-    </div>
-    <div class="fld-body" data-fbody="${sid}">${folderBodyHtml(s.id)}</div>
-  </div>`;
-}
 
 async function closeEditor(sid, name) {
   if (!confirm(`Close the editor for '${name}'?\n\nEvery open file closes with it, and changes `
@@ -1857,6 +1621,8 @@ function editorCardHtml(st) {
       <span class="ed-ic">${ic("edit", "sm")}</span>${tabs}<b>${esc(st.name || '')}</b>
       <span class="cwd" title="${esc(st.cwd || '')}">${esc(st.cwd || '')}</span>
       <span class="spacer"></span>
+      <button class="icon-btn" onclick="openFolder('${sid}')" title="Open this folder in your computer's file manager"
+        aria-label="Open this folder in your computer's file manager">${ic("window", "sm")}</button>
       <button class="icon-btn danger" onclick="closeEditor('${sid}','${esc(st.name || '')}')"
         title="Close the editor (unsaved changes are lost)">${ic("x", "sm")}</button>
     </div>
@@ -2037,7 +1803,7 @@ function agentCard(s, needsYou) {
 }
 
 // Nút quick trên card: các thao tác hay dùng nhất, xếp dọc ở cột trái của card.
-// Phần còn lại (model, effort, SKILL, context, xoá…) ở inspector — nhồi hết vào card thì
+// Phần còn lại (model, effort, context, xoá…) ở inspector — nhồi hết vào card thì
 // 5 agent = 45 control cùng lúc trên canvas, mắt không biết nhìn đâu.
 function quickBtns(s, id) {
   const b = [];
@@ -2061,11 +1827,8 @@ function quickBtns(s, id) {
   if (s.skill_missing?.length)
     b.push(btn("warn", `SKILL missing in ${s.skill_missing.join(", ")} — copy it from .claude`,
       `act('/api/sessions/${id}/skill/sync')`, ic("book", "sm")));
-  if ((s.cwd || "").trim()) {
+  if ((s.cwd || "").trim())
     b.push(btn("", "Edit this project's files", `openEditor('${id}')`, ic("edit", "sm")));
-    b.push(btn("", "Browse this project's folder beside the terminal",
-               `openFolderCard('${id}')`, ic("folder", "sm")));
-  }
   return b.join("");
 }
 
@@ -2097,8 +1860,7 @@ function markSelection() {
     el.classList.toggle("shown", shown);
     el.inert = !shown;
     const comps = [...el.querySelectorAll(".comp")];
-    const pick = comps.find((c) => c.dataset.nid.startsWith((compSel[sid] || "") + ":")) || comps[0];
-    for (const c of comps) { c.classList.toggle("on", c === pick); c.inert = c !== pick; }
+    for (const c of comps) c.classList.add("on");
   }
   for (const r of $("win-list").querySelectorAll(".win-row, .win-comp")) {
     const [kind, sid] = [r.dataset.nid.split(":")[0], r.dataset.nid.slice(r.dataset.nid.indexOf(":") + 1)];
@@ -2305,8 +2067,6 @@ ${inspTeamSec(s)}`,
       <div class="insp-row">
         <button class="secondary" onclick="viewCompact('${id}','${esc(s.name)}')"
           title="View this session's current context / SKILL">${ic("doc", "sm")} View</button>
-        <button class="secondary" onclick="editSkill('${id}','${esc(s.name)}')"
-          title="Edit this role's SKILL (upserts into .claude/skills in the project cwd)">${ic("book", "sm")} SKILL</button>
       </div>
       ${s.team ? "" : `<div class="insp-row"><button class="secondary" onclick="pbOpen('${id}','${esc(s.name)}')"
           title="Rewrite this playbook from the current role template, keeping what the agent wrote">${ic("refresh", "sm")} Update playbook</button></div>`}
@@ -2456,7 +2216,6 @@ function renderCanvas(sessions, signals) {
   $("cv-empty").hidden = sessions.length > 0;
   const needs = needsYou(signals);
   const st = cvLoad();
-  const openF = st.folders || {};
   // CHỈ card của workspace NÀY: /api/editor trả mọi card đang mở của cả orchestrator. Không lọc là
   // lộ cây mã nguồn sang workspace khác.
   const myEditors = editorCards.filter((c) => sessions.some((s) => s.id === c.session));
@@ -2473,15 +2232,11 @@ function renderCanvas(sessions, signals) {
   world.insertAdjacentHTML("afterbegin", sessions.map((s) => {
     const comps = myEditors.filter((c) => c.session === s.id).map((c) =>
       `<div class="comp" data-nid="editor:${esc(c.session)}">${editorCardHtml(c)}</div>`);
-    if (openF[s.id] !== undefined)
-      comps.push(`<div class="comp" data-nid="folder:${esc(s.id)}">${folderCardHtml(s)}</div>`);
     return `<div class="node${comps.length ? " has-comp" : ""}" data-nid="s:${esc(s.id)}">`
       + (comps.length ? splitHtml() : "") + agentCard(s, needs.has(s.id))
       + (comps.length ? `<div class="comps">${comps.join("")}</div>` : "")
       + `</div>`;
   }).join(""));
-  for (const s of sessions)
-    if (openF[s.id] !== undefined && !folderList[s.id] && !folderPrev[s.id]) folderGo(s.id, openF[s.id] || "");
   renderWinList();
   renderSigMap();
   renderInspector();   // dữ liệu vừa đổi → panel bên phải phải theo
@@ -2492,7 +2247,7 @@ function renderCanvas(sessions, signals) {
     requestAnimationFrame(() => { const t = cvTerms[focusSid]; if (t && t.term) t.term.focus(); });
 }
 
-// Vạch chia terminal | editor/thư mục: MỘT con số % cho cả workspace, đặt thành --split trên #world (không bị
+// Vạch chia terminal | editor: MỘT con số % cho cả workspace, đặt thành --split trên #world (không bị
 // dựng lại), nên refresh giữa lúc kéo không đụng tới. Terminal tự fit qua ResizeObserver → scheduleFit.
 const SIDE_MIN_PX = 280;
 let splitPct = 50, splitDrag = null;
@@ -2553,7 +2308,6 @@ function splitInit(world) {
 // Gắn 1 lần lúc load. #world không bị dựng lại, chỉ con của nó, nên listener ủy quyền ở đây.
 function cvInit() {
   const world = $("world");
-  world.addEventListener("click", folderClick);
   splitInit(world);
   // Bấm vào card (header hay thân) = chọn agent đó. Nút/ô chọn bên trong tự lo việc của nó.
   world.addEventListener("click", (e) => {
@@ -2985,8 +2739,7 @@ window.mcpOpen = mcpOpen;
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("na-modal").hidden) newAgentClose();
-  if (e.key === "Escape" && !$("td-modal").hidden) teamDelegateClose();
-  else if (e.key === "Escape" && (drSt || teamVisible())) closeDrawer();
+  if (e.key === "Escape" && (drSt || teamVisible())) closeDrawer();
   if (e.key === "Escape" && !$("sg-modal").hidden) sigClose();
   if (e.key === "Escape" && !$("bd-modal").hidden) boardClose();
   if (e.key === "Escape" && !$("sh-modal").hidden) shareClose();
@@ -4120,10 +3873,9 @@ function teamSentinels() {
 }
 
 // Ô nào đang gõ / select nào đang mở thì KHÔNG dựng lại: SSE refresh liên tục, dựng lại là mất chữ.
-// Modal Delegate nằm ngoài #tab-team nhưng select người nhận của nó cũng do teamForms() dựng.
 const teamEditing = () => {
   const a = document.activeElement;
-  return a && ($("tab-team").contains(a) || $("td-modal").contains(a)) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+  return a && $("tab-team").contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
 };
 
 // Cột của bảng theo trạng thái. cancelled chỉ hiện khi lọc "All", nằm chung cột Failed.
@@ -4429,13 +4181,9 @@ function diffHtml(text) {
   }).join("");
 }
 
-// Select của Delegate / Graph / Reflect / Models: dựng lại từ dữ liệu mới nhưng GIỮ lựa chọn.
+// Select của Graph / Reflect / Models: dựng lại từ dữ liệu mới nhưng GIỮ lựa chọn.
 function teamForms() {
   const keep = (id) => $(id).value;
-  const dirOpts = TEAM.directors.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("");
-  const was = keep("td-director");
-  $("td-director").innerHTML = dirOpts || `<option value="">No agents in this workspace</option>`;
-  if (was) $("td-director").value = was;
   // Lọc theo director chỉ có nghĩa khi hơn một người đang giao việc.
   const givers = TEAM.givers;
   const wd = keep("team-dir");
@@ -4542,32 +4290,6 @@ function teamDiscard(i, sc) {
     teamDo(`/api/team/subtasks/${encodeURIComponent(s.id)}/discard`);
 }
 window.teamDiscard = teamDiscard;
-
-async function teamDelegate() {
-  const body = { director_id: $("td-director").value, playbook: $("td-playbook").value,
-                 title: $("td-title").value.trim(), brief: $("td-brief").value.trim(),
-                 done_when: $("td-done").value.trim() };
-  if (!body.director_id) return showMsg("td-msg", "Pick who the result goes to.", false);
-  if (!body.brief || !body.done_when) return showMsg("td-msg", "A brief and a Done means are both required.", false);
-  const r = await teamDo("/api/team/spawn", body, "td-msg");
-  if (r) {
-    ["td-title", "td-brief", "td-done"].forEach((id) => { $(id).value = ""; });
-    teamDelegateClose();
-    toast("Delegated", `${body.title || "Task"} queued as ${r.id}.`);
-  }
-}
-window.teamDelegate = teamDelegate;
-
-function teamDelegateOpen() {
-  if (TEAM) teamForms();
-  const dir = $("team-dir").hidden ? "" : $("team-dir").value;
-  if (dir && TEAM && TEAM.directors.some((d) => d.id === dir)) $("td-director").value = dir;
-  $("td-msg").textContent = "";
-  $("td-modal").hidden = false;
-  $("td-title").focus();
-}
-function teamDelegateClose() { $("td-modal").hidden = true; }
-window.teamDelegateOpen = teamDelegateOpen; window.teamDelegateClose = teamDelegateClose;
 
 function teamGraphMode(mode) {
   if (mode === "enforced" && !(TEAM.edges || []).length

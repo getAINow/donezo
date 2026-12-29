@@ -72,9 +72,7 @@ that are not committed yet: when the director's folder has some, delegating warn
 Directors created before this rule get it through <span class="ui">Update playbook</span>.</p>
 <p>Each director can have 4 active sub-agents at once (<code>ORCH_SUBAGENTS_MAX</code>). Past that, it is told to wait for
 one to finish or to cancel one.</p>
-<p>You can delegate by hand as well. On the <span class="ui">Team</span> tab, press <span class="ui">Delegate a task</span>
-and fill in <span class="ui">Report the result to</span>, <span class="ui">Playbook</span>, <span class="ui">Title</span>,
-<span class="ui">Brief</span> and <span class="ui">Done means</span>. Brief and Done means are required.</p>
+<p>To have something delegated, ask the director in its terminal. The dashboard has no button that creates a sub-task.</p>
 
 <h2 id="playbooks">The four playbooks</h2>
 <div class="table-wrap"><table>
@@ -121,14 +119,14 @@ on <a href="settings.html#general"><span class="ui">Desktop notifications</span>
 
 <h2 id="team-tab">The Team tab</h2>
 <figure>
-  <img src="images/team.png" width="1440" height="900" alt="The Team tab. A short top row holds a filter and a Delegate a task button. Below it are four columns of sub-agent cards: Building, Verifying, Passed and Failed. The workflows and the decision log start under the columns.">
+  <img src="images/team.png" width="1440" height="900" alt="The Team tab. A short top row holds the sent-back-to-fix figure and a filter. Below it are four columns of sub-agent cards: Building, Verifying, Passed and Failed. The workflows and the decision log start under the columns.">
   <figcaption>The sub-agents first; workflows, the decision log and the team rules below them.</figcaption>
 </figure>
 <p>The columns come first, each with its count. The row on top says how many tasks were sent back to fix in the
 last 24 hours. The filter switches between <span class="ui">Active and recent</span>, <span class="ui">All</span> and
 <span class="ui">Failed</span>. With two or more directors, another filter appears (<span class="ui">All directors</span>).
 The tab loads 10 tasks at a time; <span class="ui">Show older tasks</span> under the columns loads more. Before anything has been
-delegated, the tab says <span class="ui">Nothing delegated yet</span> and offers <span class="ui">Delegate a task</span>.</p>
+delegated, the tab says <span class="ui">Nothing delegated yet</span>: sub-agents appear here when a director delegates work.</p>
 <div class="table-wrap"><table>
   <thead><tr><th>Column</th><th>Meaning</th></tr></thead>
   <tbody>

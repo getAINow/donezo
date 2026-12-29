@@ -591,9 +591,6 @@
   button.attn-show { background: transparent; border-color: var(--amber-ink); color: var(--amber-ink); font-weight: 600; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .node-head .cli-adopt { flex: none; padding: 1px 7px; font-size: 10.5px; border-radius: 6px; }
-  .sk-path { display: flex; gap: 6px; align-items: baseline; padding: 1px 0; color: var(--faint); }
-  .sk-path.on { color: var(--text); font-weight: 600; }
-  .sk-path .mono { font-family: var(--mono); word-break: break-all; }
   /* Cửa sổ vừa được "Show" → nháy viền một cái. outline chứ không box-shadow: .node.sel dùng box-shadow. */
   @keyframes node-found { from { outline-color: var(--accent); } to { outline-color: transparent; } }
   .node.found { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r-card);
@@ -682,7 +679,6 @@
   @media (max-width: 560px) { #team-board { grid-template-columns: minmax(0, 1fr); } }
   .tb-empty.team-empty:not([hidden]) { display: grid; justify-items: center; gap: 8px; padding: 40px 16px; }
   .team-empty b { color: var(--text); font-size: 13.5px; }
-  .team-empty button { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 6px 14px; font-size: 13px; }
   .tb-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .tb-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .tb-head .n { color: var(--muted); font-weight: 450; font-variant-numeric: tabular-nums; }
@@ -826,9 +822,6 @@
   .tp { border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
   .tp .st-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tp .st-acts { margin: 0; }
-  .modal.td { width: min(620px, 100%); }
-  .td-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  @media (max-width: 560px) { .td-two { grid-template-columns: 1fr; } }
   .df-l { display: block; }
   .df-add { color: var(--green); background: var(--green-soft); }
   .df-del { color: var(--red); background: var(--red-soft); }
@@ -992,9 +985,8 @@
   .comps { order: 2; flex: 1 1 0; min-width: 0; display: grid; }
   .comp { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; }
   .comp:not(.on) { visibility: hidden; }
-  .comp > .editor-card, .comp > .folder-card { flex: 1; width: auto; max-width: none; }
+  .comp > .editor-card { flex: 1; width: auto; max-width: none; }
   .comp .editor-card .term-slot { flex: 1; height: auto; max-height: none; }
-  .comp .folder-card .fld-body { flex: 1; height: auto; max-height: none; }
   .node.has-comp > .agent-card { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .node.has-comp .comp > * { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
   /* Vạch chia: % lưu ở --split trên #world; clamp giữ mỗi bên ≥ 280px kể cả khi cột phải thu/mở. */
@@ -1165,38 +1157,6 @@
   .ed-status b { color: var(--ed-title); }
   .ed-status p { margin: 6px 0 14px; max-width: 60ch; }
 
-  /* Card thư mục — duyệt project ngay trong dashboard, không phải cửa sổ của OS */
-  .folder-card { width: 560px; max-width: 92vw; display: flex; flex-direction: column; padding: 0; }
-  .folder-head { display: flex; gap: 6px; align-items: center; padding: 7px 10px; min-width: 0;
-    border-bottom: 1px solid var(--border); font-size: 11.5px; }
-  .folder-head .fld-ic { color: var(--blue); flex: none; }
-  .fld-crumb { display: flex; align-items: center; gap: 1px; min-width: 0; overflow: hidden; }
-  .fld-crumb button { padding: 1px 5px; font-size: 11.5px; background: transparent; border: none;
-    border-radius: 5px; color: var(--muted); white-space: nowrap; }
-  .fld-crumb button:hover { color: var(--text); background: var(--panel2); }
-  .fld-crumb button:last-child { color: var(--text); font-weight: 600; }
-  .fld-crumb .sep { color: var(--faint); flex: none; }
-  /* overflow: auto ĐI KÈM với .fld-body trong guard của listener wheel: lăn chuột ở đây là cuộn
-     danh sách, không phải zoom canvas. Bỏ một trong hai là danh sách dài thành không đọc được. */
-  .fld-body { height: 340px; max-height: 60vh; overflow: auto; padding: 4px; }
-  .fld-item { display: flex; align-items: center; gap: 7px; padding: 4px 8px; min-width: 0;
-    border-radius: 6px; cursor: pointer; font-size: 11.5px; }
-  .fld-item:hover { background: var(--panel2); }
-  .fld-item svg { color: var(--muted); flex: none; }
-  .fld-item.up svg { color: var(--blue); }
-  .fld-item .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .fld-item .sz { margin-left: auto; flex: none; color: var(--faint);
-    font-variant-numeric: tabular-nums; }
-  /* 116px chứ không phải 104: đo ra "2026-09-18 15:18" cần đúng 104, tức là không còn
-     chút dư nào cho font khác hay locale khác. */
-  .fld-item .mt { flex: none; width: 116px; text-align: right; color: var(--faint); }
-  .fld-prev { padding: 6px 8px; }
-  .fld-prev pre { margin: 0; font-size: 11px; line-height: 1.55; white-space: pre-wrap;
-    word-break: break-word; color: var(--text); }
-  .fld-prev img { max-width: 100%; border: 1px solid var(--border);
-    border-radius: var(--r-ctl); }
-  .fld-note { padding: 6px 10px; color: var(--faint); font-size: 11px; line-height: 1.6; }
-
   /* ── Inspector (cột phải, dưới danh sách cửa sổ) ──────────────────────────────────────── */
   .inspector { flex: 1; background: var(--panel);
     display: flex; flex-direction: column; min-height: 0; }
@@ -1330,10 +1290,6 @@
   .ev.system, .ev.result { border-left-color: var(--border); opacity: .85; }
   .ev.system .s, .ev.result .s { color: var(--muted); font-size: 11.5px; }
   .ev.error { border-left-color: var(--red); } .ev.error .s { color: var(--red); }
-  .skill-ta { width: 100%; height: 55vh; resize: vertical; font-family: var(--mono);
-    font-size: 11.5px; line-height: 1.5; background: var(--panel2); color: var(--text);
-    border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 8px 10px; box-sizing: border-box; }
-  .skill-save { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -1675,12 +1631,10 @@
             <option value="all">All</option>
             <option value="failed">Failed</option>
           </select>
-          <button class="primary" onclick="teamDelegateOpen()"><svg class="ic sm"><use href="#i-plus"/></svg> Delegate a task</button>
         </div>
         <div id="team-empty" class="tb-empty team-empty" hidden>
           <b>Nothing delegated yet</b>
-          <span>Ask a director agent for work, or hand out a task yourself.</span>
-          <button class="primary" onclick="teamDelegateOpen()"><svg class="ic sm"><use href="#i-plus"/></svg> Delegate a task</button>
+          <span>Sub-agents appear here when a director delegates work: ask the director in its terminal.</span>
         </div>
         <section id="team-pipe" aria-label="Sub-agent pipeline" class="team-pipe">
           <div id="team-board" class="team-board"></div>
@@ -1896,7 +1850,6 @@
   </form>
 </div>
 
-<!-- Delegate: giao việc cho một sub-agent. Như New agent, bấm nền KHÔNG đóng (mất chữ đã gõ). -->
 <!-- Backdrop KHÔNG đóng: tin đang gõ dở mất vì một cú click trượt ra ngoài. Esc / Cancel đóng. -->
 <div id="sg-modal" class="modal-overlay" hidden>
   <form class="modal form-card na sg" role="dialog" aria-modal="true" aria-labelledby="sg-title"
@@ -1919,41 +1872,6 @@
       <span class="spacer"></span>
       <button type="button" class="secondary" onclick="sigClose()">Cancel</button>
       <button type="submit" class="primary">Send</button>
-    </div>
-  </form>
-</div>
-
-<div id="td-modal" class="modal-overlay" hidden>
-  <form class="modal form-card na td" role="dialog" aria-modal="true" aria-labelledby="td-title-h"
-    onsubmit="event.preventDefault(); teamDelegate()">
-    <h3 id="td-title-h">Delegate a task
-      <span class="spacer"></span>
-      <button type="button" class="icon-btn" onclick="teamDelegateClose()" title="Close">
-        <svg class="ic"><use href="#i-x"/></svg></button></h3>
-    <div class="hint">A sub-agent does it in its own worktree; a fresh verifier checks <b>Done means</b>
-      before the result goes back. The sub-agent cannot see your chat — the brief is all it knows.</div>
-    <div class="td-two">
-      <div><label for="td-director">Report the result to</label>
-        <select id="td-director"></select></div>
-      <div><label for="td-playbook">Playbook</label>
-        <select id="td-playbook">
-          <option value="feature">feature · own worktree</option>
-          <option value="bugfix">bug fix · reproduce first</option>
-          <option value="refactor">refactor · behaviour kept</option>
-          <option value="investigate">investigate · read-only</option>
-        </select></div>
-    </div>
-    <label for="td-title">Title</label>
-    <input id="td-title" placeholder="Short title (shown on the card)" autocomplete="off">
-    <label for="td-brief">Brief</label>
-    <textarea id="td-brief" rows="5" placeholder="The goal, the relevant files, constraints, what must not change."></textarea>
-    <label for="td-done">Done means</label>
-    <textarea id="td-done" rows="3" placeholder="What a verifier can observe — a command and its expected output, a flow in the running app, a value read back."></textarea>
-    <div id="td-msg" class="form-msg"></div>
-    <div class="na-foot">
-      <span class="spacer"></span>
-      <button type="button" class="secondary" onclick="teamDelegateClose()">Cancel</button>
-      <button type="submit" class="primary">Delegate</button>
     </div>
   </form>
 </div>

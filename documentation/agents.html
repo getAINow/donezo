@@ -86,11 +86,10 @@ window on the right.</p>
     terminal. A second badge counts the agent's sub-agents that are running right now (in the collapsed rail it is
     a small dot). Click a row, or press <kbd>Tab</kbd> to reach it and <kbd>↵</kbd>, and that agent's card fills the main
     area. A workspace with one agent shows it straight away. The choice is remembered for each workspace.</li>
-  <li><strong>Editor and folder:</strong> an open editor or folder card sits next to its agent's terminal, each about
+  <li><strong>Editor:</strong> an open editor sits next to its agent's terminal, each about
     half the width, and shows as a small icon button on the agent's line in the list. Drag the line between them to give either
     side more room, or focus it with <kbd>Tab</kbd> and use the arrow keys; double-click it or press <kbd>Home</kbd>
-    for half and half again. The split is remembered for the workspace and applies to every agent. With both open, click an icon to choose which
-    one shows. Close it and the terminal takes the full width again.</li>
+    for half and half again. The split is remembered for the workspace and applies to every agent. Close it and the terminal takes the full width again.</li>
   <li><strong>Signal map:</strong> under the list, a small map shows every agent as a dot in its status colour and
     an arrow for each pair with a message on its way. A moving arrow is a message being delivered or worked on; a
     dashed amber arrow pulses until you approve or deny the message. Messages from you or the team draw no arrow.
@@ -119,8 +118,6 @@ session of this folder the card resumes. The strip on the left has:</p>
     <a href="control.html#stop">how to stop things</a>.</li>
   <li>An editor button, which opens <a href="#editor">the editor</a> on this project
     (<span class="ui">Edit this project's files</span>).</li>
-  <li>A folder button, which opens a card for browsing the project's files
-    (<span class="ui">Browse this project's folder beside the terminal</span>).</li>
   <li>A dropdown for the CLI in this terminal, <code>claude</code> or <code>agy</code>. A CLI other than the agent's own
     opens a new session in the same folder.</li>
   <li>The reload button, which restarts the terminal.</li>
@@ -148,8 +145,7 @@ it; the old name keeps working for agents that remember it.</p>
   <li><span class="ui">Overview</span>: engine and status, <span class="ui">Model</span> and <span class="ui">Effort</span>,
     <span class="ui">Runs today</span>, and for a director its <span class="ui">Team</span> with live sub-agent cards.</li>
   <li><span class="ui">Work</span>: <span class="ui">Latest run</span>, and under <span class="ui">Context</span> the
-    <span class="ui">View</span> and <span class="ui">SKILL</span> buttons. SKILL is the agent's playbook file, which you
-    can edit here.</li>
+    <span class="ui">View</span> button.</li>
   <li><span class="ui">Update playbook</span> (also under <span class="ui">Context</span>): a playbook is copied from
     its template once, when the agent is created, so sections the template gains later never reach it. This button
     rewrites it from the current <span class="ui">director</span> or <span class="ui">agent</span> template; the
@@ -167,6 +163,8 @@ it; the old name keeps working for agents that remember it.</p>
 <p>The editor button on an agent card opens that agent's project in a card beside its terminal: files on the left, tabs
 on top, a status bar at the bottom. It looks like VS Code and uses Vim's modes. Underneath it is Neovim with a bundled setup,
 so there is nothing to configure, and your own Neovim and tmux setups are not read or changed.</p>
+<p>The window icon on the editor card's head (<span class="ui">Open this folder in your computer's file manager</span>) opens
+the same folder outside Donezo.</p>
 <figure>
   <img src="images/editor.png" width="1360" height="860" alt="The editor card on the acme-shop project. A file tree with icons and git status letters is on the left, tabs for orders.py and cart.py are on top, Python code is in the middle. A blue status bar at the bottom shows the NORMAL mode label and the hint Press i to type, Esc to stop, F1 for actions.">
 </figure>
