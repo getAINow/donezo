@@ -244,15 +244,13 @@ if "cli-tag" not in JS or ".cli-tag" not in style:
 check("the MCP modal speaks for every CLI", gaps,
       "an agent on agy reads a different file than claude")
 
-# 12 · Mọi card agent có CẢ nút editor LẪN nút thư mục, không cần cờ nào. Không còn chế độ dev.
+# 12 · Mọi card agent có nút editor, không cần cờ nào. Không còn chế độ dev.
 gaps = set()
 if "dev_mode" in JS or "DEV" in re.findall(r"\bDEV\b", JS):
     gaps.add("the DEV branch must stay gone: the buttons no longer depend on a server flag")
-if "window.openFolderCard = openFolderCard" not in JS or "window.openEditor = openEditor" not in JS:
-    gaps.add("openEditor/openFolderCard must be exported — only inline handlers reach them")
-if "`openEditor('${id}')`" not in JS or "`openFolderCard('${id}')`" not in JS:
-    gaps.add("the card must offer both the editor button and the folder button")
-check("every agent card has both the editor and the folder button", gaps,
+if "window.openEditor = openEditor" not in JS or "`openEditor('${id}')`" not in JS:
+    gaps.add("the card must offer the editor button, and openEditor must be exported")
+check("every agent card has the editor button", gaps,
       "no flag should decide who can open the editor")
 
 # 12b · Card editor: những thứ chỉ hỏng khi người thật dùng.
@@ -279,32 +277,19 @@ if "ed-status" not in JS or ".ed-status" not in style or "Downloading the editor
 check("the editor card keeps clipboard, icons, tab highlight and download text", gaps,
       "these only break in front of a real user")
 
-# 13 · Card thư mục đọc cây qua HTTP và nằm trên canvas, nên nó dính hai cái bẫy riêng:
-#   - path nhồi vào inline onclick: một dấu nháy trong tên file là phá cả attribute, và tên file
-#     thì do project quyết chứ không do mình;
-#   - .fld-body phải có mặt ở CẢ guard của listener wheel LẪN CSS (overflow). Thiếu guard thì lăn
-#     chuột trong danh sách là zoom canvas; thiếu overflow thì danh sách dài không cuộn được.
+# 13 · Ba control chủ app đã bỏ (Delegate a task, SKILL, duyệt thư mục); nút trình quản lý file
+# của OS dời lên header card editor.
 gaps = set()
-if "data-fdir" not in JS or "data-ffile" not in JS:
-    gaps.add("folder and file paths belong in data attributes, not in an inline onclick")
-if 'addEventListener("click", folderClick)' not in JS:
-    gaps.add("the delegated folderClick listener — cards are rebuilt on every canvas render")
-if "data-fcrumb" not in JS or "folderCrumbHtml(sid)" not in JS:
-    gaps.add("folderPaint must redraw the breadcrumb: it sits in the header, outside .fld-body, "
-             "so painting only the body leaves the path stuck at the project root")
-if ".fld-body" not in style or "overflow: auto" not in style:
-    gaps.add(".fld-body { overflow: auto } — a long listing would have no way to scroll")
-if '"/api/folder/list"' not in JS and "/api/folder/list?session=" not in JS:
-    gaps.add("the call to /api/folder/list — the card has nothing to draw without it")
-if "window.openFolder = openFolder" not in JS:
-    gaps.add("openFolder stays exported — the card header offers the OS file manager as a way out")
-# Companion: card thư mục nằm cạnh terminal của chính session, ăn hết chiều cao của khung.
-if '<div class="comp" data-nid="folder:' not in JS:
-    gaps.add("the folder card renders as a companion of its agent's card")
-if ".comp .folder-card .fld-body" not in style:
-    gaps.add(".comp .folder-card .fld-body — the list must fill the companion's height")
-check("the folder card browses and scrolls beside its terminal", gaps,
-      "it replaced a window that opened outside the orchestrator")
+if "Delegate a task" in HTML or "td-modal" in HTML:
+    gaps.add("the Delegate a task button/dialog is back")
+for gone in ("editSkill", "openFolderCard", "folderCardHtml"):
+    if gone in JS:
+        gaps.add(f"{gone} is back")
+head = JS[JS.index("function editorCardHtml("):].split("${body}", 1)[0]
+if "onclick=\"openFolder('${sid}')\"" not in head or "window.openFolder = openFolder" not in JS:
+    gaps.add("the editor card head needs the exported openFolder( button")
+check("removed controls stay gone, the editor head opens the file manager", gaps,
+      "see the three removals")
 
 # 14 · Form spawn phải đi HAI bước: group rồi mới workspace. Hỏng im lặng theo hai kiểu:
 #   - quay lại danh sách phẳng mọi workspace của cả máy — vẫn spawn được, chỉ là dễ spawn nhầm
@@ -671,13 +656,13 @@ if fn("busyOpen").count("esc(wsName(") < 2:
 check("opening a workspace never closes one with a running agent", gaps,
       "only an idle pane may be replaced; both busy = nothing changes and a dialog says why")
 
-# Team tab: pipeline trước, workflow sau; hàng trên không lặp số đếm của cột; đoạn giải thích đã ở hộp Delegate.
+# Team tab: pipeline trước, workflow sau; hàng trên không lặp số đếm của cột; không có đoạn giải thích.
 gaps = set()
 tab = HTML[HTML.index('<div id="tab-team"'):HTML.index('<div id="tab-board"')]
 if not 0 < tab.find('id="team-board"') < tab.find('id="team-wf"'):
     gaps.add("the sub-agent pipeline (#team-board) must come before the Workflows section")
 if 'class="team-lead"' in tab or "in its own git worktree" in tab:
-    gaps.add("the always-visible explanation paragraph is back; the Delegate dialog already says it")
+    gaps.add("the always-visible explanation paragraph is back")
 for n in ("st.building", "st.verifying", "st.passed_24h", "st.failed_24h", "team-stat "):
     if n in fn("teamRender"):
         gaps.add(f"the top row repeats a column count ({n})")
@@ -690,11 +675,11 @@ if "|| wfEmpty()" not in fn("teamRender"):
 check("the Team tab starts with the pipeline and says each count once", gaps,
       "pipeline first, workflows below, no count pills, no explanation paragraph")
 
-# Chưa giao việc nào: một trạng thái trống có nút, không phải bốn cột rỗng.
+# Chưa giao việc nào: một trạng thái trống, không phải bốn cột rỗng.
 gaps = set()
 empty = tab[tab.find('id="team-empty"'):tab.find('id="team-pipe"')] if 'id="team-empty"' in tab else ""
-if 'onclick="teamDelegateOpen()"' not in empty or "Delegate a task" not in empty:
-    gaps.add("#team-empty needs a Delegate a task button")
+if "when a director delegates work" not in empty or "<button" in empty:
+    gaps.add("#team-empty is one sentence about directors, with no button")
 if '$("team-head").hidden = $("team-pipe").hidden = !st.total' not in fn("teamRender") \
         or '$("team-empty").hidden = !!st.total' not in fn("teamRender"):
     gaps.add("teamRender must swap the top row and the pipeline for #team-empty when nothing was ever delegated")
@@ -702,7 +687,7 @@ if re.search(r"\.team-empty \{[^}]*display:", HTML):
     gaps.add(".team-empty may set display only under :not([hidden]), or it shows above a full pipeline")
 if '$("team-main").hidden = ' not in fn("teamRender"):
     gaps.add("the lower half must hide when it has nothing to show")
-check("an empty workspace shows one empty state on the Team tab", gaps, "one short text and one button")
+check("an empty workspace shows one empty state on the Team tab", gaps, "one short text, no button")
 
 # Mặt card chỉ có thứ để lướt; phần còn lại ở drawer. Chạy stCard thật bằng node trên vài việc mẫu.
 gaps = set()
@@ -1040,7 +1025,7 @@ if ".side-collapsed .icon-btn.win-up" not in HTML:
 check("the window list marks agents whose playbook is outdated", gaps,
       "playbook_outdated -> mark -> Update playbook preview")
 
-# One agent = one line: an open editor/folder is an icon button beside the agent's row, not a row.
+# One agent = one line: an open editor is an icon button beside the agent's row, not a row.
 gaps = set()
 wl = fn("renderWinList")
 if 'class="icon-btn win-comp" data-nid="${esc(c.nid)}"' not in wl or "onclick=\"focusNode('${esc(c.nid)}')\"" not in wl:
@@ -1053,7 +1038,7 @@ if re.search(r'name: "(editor|folder)"|win-row\.ed|class="win-row\$', JS + HTML)
     gaps.add("editor/folder must not render as rows of their own")
 if not re.search(r"\.side-collapsed \.ag-side :is\([^)]*\.win-comp", HTML):
     gaps.add("the collapsed rail hides the companion buttons")
-check("the window list keeps one line per agent, editor and folder as icons", gaps,
+check("the window list keeps one line per agent, the editor as an icon", gaps,
       "companions are .win-comp buttons inside the agent's .win-item")
 
 if fails:
