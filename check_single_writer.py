@@ -46,7 +46,8 @@ BIN = TMP / ("fake_claude.cmd" if NT else "fake_claude")
 AGY = TMP / ("fake_agy.cmd" if NT else "fake_agy")      # same script; its own path so it is not CLAUDE_BIN
 ENV = {"HOME": str(TMP), "USERPROFILE": str(TMP), "ORCH_PORT": str(PORT), "ORCH_HOST": "127.0.0.1",
        "ORCH_DB": "check_single_writer", "ORCH_DRY_RUN": "0", "ORCH_POLL_INTERVAL": "1", "ORCH_MAX_CONCURRENT": "3",
-       "ORCH_TYPING_QUIET": "1.5", "ORCH_WORKSPACES_ROOT": str(TMP / "ws"),
+       "ORCH_TYPING_QUIET": "1.5", "ORCH_LONE_DIGIT_QUIET": "4",
+       "ORCH_WORKSPACES_ROOT": str(TMP / "ws"),
        "TMUX_TMPDIR": str(TMP / "tmux"), "CLAUDE_CONFIG_DIR": str(TMP / "claude-config"),
        "CLAUDE_BIN": str(BIN), "ORCH_AGY_BIN": str(AGY), "ORCH_AGY_HOME": str(TMP / "agy"),
        "FAKE_LOG": str(LOG)}
@@ -268,7 +269,8 @@ CARDS = ["sw-one", "sw-two", "sw-three", "sw-five", "sw-six", "sw-seven", "sw-ag
          "sw-voice-space", "sw-voice-meta", "sw-typeahead",
          "sw-queued", "sw-fork", "sw-fork-x", "sw-fork-y", "sw-old", "sw-closed", "sw-closed-twice",
          "sw-closed-done", "sw-hold-1", "sw-hold-2", "sw-hold-3", "sw-slot-term", "sw-slot-none", "sw-slot-late",
-         "sw-slot-agy", "sw-slot-cap"]
+         "sw-slot-agy", "sw-slot-cap",
+         "sw-digit", "sw-digit-ab", "sw-digit-y", "sw-digit-more"]
 CAP_WS = so.create_workspace("capped", max_runs_per_day=1)["id"]
 for c in CARDS:
     so.register_session(c, c, cwd=str(TMP / "work"), model="agy" if c.endswith("-agy") else "",
@@ -836,6 +838,34 @@ async def main():
     case(19, "everything queued behind the slots finished", all(finished(i) for i in (*held_sigs, *again, s_extra)),
          [sig_status(i) for i in (*held_sigs, *again, s_extra)])
     for t in (term, agy, cap, late):
+        await t.close()
+
+    # 20 · a lone digit (the CLI's one-key feedback prompt: no Enter, no hook) stops holding after
+    #      ORCH_LONE_DIGIT_QUIET; every other draft keeps holding
+    typed_keys = {"sw-digit": "1", "sw-digit-ab": "ab", "sw-digit-y": "y", "sw-digit-more": "1"}
+    terms = {c: await Term().open(c) for c in typed_keys}
+    await until(lambda: all(events(session=c, ev="ready") for c in terms))
+    for c, keys in typed_keys.items():
+        await terms[c].type(keys)
+    t0 = time.time()
+    await asyncio.sleep(1)
+    await terms["sw-digit-more"].type("2")          # another key inside the window
+    sigs = {c: send(c, f"{c} message") for c in terms}
+    await until(lambda: finished(sigs["sw-digit"]), 12)
+    pastes = events(session="sw-digit", ev="paste_start")
+    starts = events(session="sw-digit", who="term", ev="start")
+    case(20, "a lone `1`, no Enter: pasted exactly once, after the quiet period, and done",
+         finished(sigs["sw-digit"]) and len(pastes) == 1 and pastes[0]["t"] - t0 >= 3.9
+         and len(starts) == 1 and "sw-digit message" in starts[0]["prompt"],
+         (sig_status(sigs["sw-digit"]), [round(e["t"] - t0, 1) for e in pastes], starts))
+    await asyncio.sleep(max(0, t0 + 10 - time.time()))  # over twice the period after the last key
+    for c in ("sw-digit-ab", "sw-digit-y", "sw-digit-more"):
+        case(20, f"{c}: still pending after twice the quiet period",
+             sig_status(sigs[c]) == "pending" and not events(session=c, ev="paste_start"),
+             (sig_status(sigs[c]), events(session=c, ev="paste_start")))
+        await terms[c].key("\x15")
+    await until(lambda: all(finished(i) for i in sigs.values()), 15)
+    for t in terms.values():
         await t.close()
 
     # 4 · across every case above, no two writers of one card ever overlapped

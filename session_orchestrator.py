@@ -4997,6 +4997,9 @@ def _lock_for(session_id: str) -> asyncio.Lock:
 # Giới hạn: `claude --resume` người dùng tự chạy ngoài Donezo thì sổ này không thấy.
 _WRITERS: dict = {}
 TYPING_QUIET = float(os.environ.get("ORCH_TYPING_QUIET", "3"))   # giây im phím trước khi gõ hộ
+# Nháp chỉ là MỘT chữ số: gần như luôn là đã trả lời hộp một-phím của CLI ("How is Claude doing?"),
+# hộp đó không bắn hook nào. Im từng này giây thì thôi giữ signal.
+LONE_DIGIT_QUIET = float(os.environ.get("ORCH_LONE_DIGIT_QUIET", "20"))
 _PASTE_RE = re.compile(r"\x1b\[200~.*?\x1b\[201~", re.S)
 _ESC_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|O.)?", re.S)
 _bg_tasks: set = set()
@@ -5007,7 +5010,7 @@ def terminal_writer(term, hooks):
     ô nhập thì chữ gõ vào là mất. hooks=False (agy, claude không lắp được --settings): không bao giờ
     biết lúc rảnh, nên signal tới là server đóng terminal và chạy nền (_process_signal_locked)."""
     return {"kind": "terminal", "term": term, "hooks": hooks, "busy": True, "draft": 0, "typed": 0.0, "text": False,
-            "asking": None, "compact": False, "sig": None, "run": None, "started": False, "evicted": False, "tag": ""}
+            "lone": False, "asking": None, "compact": False, "sig": None, "run": None, "started": False, "evicted": False, "tag": ""}
 
 
 def note_terminal_input(w, data):
@@ -5028,6 +5031,7 @@ def note_terminal_input(w, data):
         w["asking"], data = None, s[end + 1:]
     if "\x1b[A" in data or "\x1bOA" in data:   # ↑ kéo câu cũ vào ô nhập: không thấy chữ nhưng có nháp
         w["draft"], w["typed"], w["text"] = max(w["draft"], 1), time.monotonic(), True
+        w["lone"] = False
     # w["text"]: ô nhập có thứ KHÁC phím đọc chính tả (Space, meta+phím = ESC + 1 ký tự). Xem on_turn_hook.
     chord = len(data) == 2 and data[0] == "\x1b"
     s = _ESC_RE.sub("", _PASTE_RE.sub("x", data))
@@ -5035,6 +5039,7 @@ def note_terminal_input(w, data):
         return
     w["typed"] = time.monotonic()
     n = w["draft"]
+    w["lone"] = not n and not chord and len(s) == 1 and s in "0123456789"
     for ch in s:
         if ch in "\r\x03\x15":        # Enter gửi đi, Ctrl-C / Ctrl-U xoá ô nhập
             n, w["text"] = 0, False
@@ -5048,8 +5053,10 @@ def note_terminal_input(w, data):
 
 
 def _terminal_free(w):
-    return (not w["busy"] and not w["draft"] and w["sig"] is None
-            and time.monotonic() - w["typed"] >= TYPING_QUIET)
+    quiet = time.monotonic() - w["typed"]
+    if w["lone"] and quiet >= LONE_DIGIT_QUIET:
+        w.update(draft=0, text=False, lone=False)
+    return not w["busy"] and not w["draft"] and w["sig"] is None and quiet >= TYPING_QUIET
 
 
 def queued_signals(session_id):
