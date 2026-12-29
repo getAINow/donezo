@@ -482,43 +482,45 @@
      modal mọc thanh cuộn NGANG, che mất nút dưới cùng. Chữ phải co lại, không phải khung. */
   .modal { width: min(660px, 100%); max-height: calc(100vh - 40px);
     overflow-y: auto; overflow-x: hidden; box-shadow: var(--sh-3); }
-  .modal input + input { margin-top: 6px; }
-  .ai-actions button { padding: 8px 16px; }   /* nút trong cột hẹp, 28px là tràn */
-  /* minmax(0,1fr) + min-width:0: ô grid mặc định là min-width:auto, tức là KHÔNG co dưới bề
-     rộng nội dung — một url dài trong dòng là cả modal phình ra, chứ không phải chữ co lại. */
-  .mcp-list { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .mcp-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; background: var(--bg);
-    border: 1px solid var(--border); border-radius: var(--r-ctl); font-size: 12px; min-width: 0; }
-  .mcp-row .nm { font-weight: 600; flex: 0 1 auto; min-width: 0; overflow: hidden;
-    text-overflow: ellipsis; white-space: nowrap; }
-  .mcp-row .meta { flex: 1 1 0; min-width: 0; color: var(--faint); font-size: 11px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mcp-row button { padding: 3px 8px; font-size: 11px; flex: none; }
-  /* CLI nào đã có server này. Mờ = CLI có trên máy nhưng chưa đăng ký ở đó. */
-  .cli-tags { display: flex; gap: 3px; flex: none; }
-  .cli-tag { font-size: 9.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
-    padding: 2px 5px; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--muted); }
-  .cli-tag.on { border-color: var(--green); color: var(--green); }
-  /* Modal Tools. Mỗi tool là một khối hai tầng (tên + trạng thái, rồi công dụng), không
-     phải một dòng như .mcp-row: thiếu tool thì còn phải chứa cả câu lệnh cài. */
-  .tool-row { padding: 8px 10px; background: var(--bg); border: 1px solid var(--border);
-    border-radius: 8px; margin-bottom: 6px; }
-  .tool-row .head { display: flex; align-items: center; gap: 8px; }
-  .tool-row .nm { font-weight: 600; }
-  .tool-row .meta { flex: 1 1 0; min-width: 0; color: var(--faint); font-size: 11px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
-  .tool-row .head button { flex: none; font-size: 11.5px; padding: 3px 9px; }
-  .tool-row .what { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
-  .tool-fix { margin-top: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .tool-fix code { user-select: all; background: var(--panel2); border: 1px solid var(--border);
-    border-radius: 6px; padding: 3px 7px; font-size: 11.5px; }
-  .perf-tips, .perf-sum { display: grid; gap: 6px; margin-bottom: 12px; font-size: 12.5px; }
-  .perf-sum b { display: inline-block; min-width: 92px; }
+  /* ── Settings sections ── rows are the Team tab's .rule (a line that opens), on the page's own background. */
+  .mcp-list, .tools-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .mcp-row, .tool-row { min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-ctl); }
+  .mcp-face { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  div.mcp-row { min-height: 48px; padding: 8px 15px; }
+  .mcp-row > summary { border-radius: var(--r-ctl); }
+  .mcp-row > summary:focus-visible { outline: none; box-shadow: var(--ring); }
+  .mcp-face > * { flex: none; }
+  .mcp-face > .spacer { flex: 1; }
+  .mcp-face > .nm { flex: 0 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mcp-face > .hint { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mcp-more { display: grid; gap: 10px; padding: 2px 15px 12px; }
+  /* Which assistant has the server: a tick and a solid frame, or the word "off" and a dashed one. */
+  .cli-tags { display: flex; gap: 4px; }
+  .cli-tag { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap;
+    border: 1px dashed var(--border-strong); color: var(--muted); }
+  .cli-tag.on { border-style: solid; color: var(--text); }
+  .tool-row { padding: 8px 15px; }
+  .tool-row .what { color: var(--muted); font-size: 12px; }
+  .tool-fix .dr-facts { gap: 8px 16px; align-items: center; margin-bottom: 10px; }
+  .tool-fix .insp-help { margin-bottom: 0; }
+  .tools-list > .home-h { margin-bottom: 2px; }
+  .tool-fix code { user-select: all; color: var(--text); background: var(--panel2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 3px 7px; }
+  .tool-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .perf-tips { display: grid; gap: 6px; margin-bottom: 14px; font-size: 12.5px; }
+  .perf-tips > div { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+  .perf-tips .badge { justify-self: start; }
+  #perf-sum { margin-bottom: 14px; }
   .perf-table th, .perf-table td { padding: 6px 8px; font-size: 12px; }
   .perf-table td:nth-child(n+3) { font-variant-numeric: tabular-nums; white-space: nowrap; }
   /* Cột Agent ăn hết phần còn lại; việc cuối được giao dài cả đoạn → một dòng, cắt bằng … */
   .unreg-table td:first-child { width: 100%; max-width: 0; }
-  .unreg-table td:first-child .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .unreg-table td:first-child :is(b, div, .hint) { display: block; min-width: 0; margin: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .unreg-table td:first-child .unreg-at { display: flex; gap: 12px; }
+  .unreg-at > .hint { flex: 0 1 auto; }
+  .unreg-table td:last-child { text-align: right; }
+  .unreg-table .badge { max-width: 140px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
   .unreg-table td:nth-child(n+2) { font-variant-numeric: tabular-nums; white-space: nowrap; }
   select.mini, input.mini { background: var(--bg); border: 1px solid var(--border); color: var(--text);
     border-radius: 6px; padding: 4px 7px; font: inherit; font-size: 11.5px; }
@@ -530,9 +532,8 @@
   .page { flex: 1; min-height: 0; overflow: auto; width: 100%; padding: 28px 24px 60px; }
   .page[hidden], .page-sec[hidden] { display: none; }
   .page-wrap { max-width: 1180px; margin: 0 auto; }
-  .page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 20px; }
-  .page-head h1 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
-  .page .form-card > label:first-child { margin-top: 0; }
+  /* Same width and edges as Home. */
+  #settings-view .page-wrap { max-width: 1080px; }
   .set-cols { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; }
   @media (max-width: 760px) { .set-cols { grid-template-columns: minmax(0, 1fr); } }
   .set-nav { display: flex; flex-direction: column; gap: 2px; }
@@ -543,7 +544,24 @@
   /* Chấm thiếu tool bắt buộc — cùng nghĩa với chấm trên nút Settings ở sidebar. */
   .set-nav button.has-dot::after { content: ""; margin-left: auto; width: 7px; height: 7px;
     border-radius: 50%; background: var(--red); }
-  .set-body { min-width: 0; max-width: 820px; }
+  .set-body { min-width: 0; }
+  .set-body .form-card h3 { margin: 0; font-size: 16px; font-weight: 650; }
+  .set-body .sec-head { min-height: 28px; margin: 0; }
+  .set-body .home-sum { margin: 2px 0 6px; }
+  .set-body .home-h { margin: 22px 0 8px; }
+  .set-body .insp-help { margin-bottom: 14px; font-size: 12px; }
+  /* One button size for the whole screen: the one Home and the Team cards use. */
+  .set-body :is(.primary, .secondary, .danger:not(.icon-btn)) { flex: none; font-size: 11.5px; padding: 4px 11px; }
+  .set-body :is(a, .set-link) { color: var(--accent); }
+  .set-link { padding: 0; border: 0; background: none; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+  .set-link:hover { text-decoration: underline; }
+  .set-body .badge { font-size: 11px; text-transform: none; letter-spacing: 0; }
+  .set-body .form-msg:empty { min-height: 0; margin: 0; }
+  .set-body details:not([open]) > :not(summary) { display: none; }
+  .set-body details[open] > :not(summary) { animation: insp-swap .14s ease-out; }
+  .set-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; margin-bottom: 12px; }
+  .set-form label { margin-top: 0; }
+  .set-form > :last-child { grid-column: 1 / -1; }
   /* Librarian: fills the window. Its terminal stands beside the skill list, above it on narrow screens; the list scrolls inside itself. */
   #librarian-view { padding-bottom: 24px; }
   #librarian-view .page-wrap { display: flex; flex-direction: column; height: 100%; min-height: 480px; }
@@ -558,9 +576,7 @@
   .lbr-card[hidden], #lbr-msg:empty { display: none; }
   .lbr-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
   .lbr-card .term-slot { height: auto; }
-  .set-body .form-card h3 { font-size: 16px; font-weight: 650; margin-bottom: 6px; }
   .tools-n { font-size: 12px; font-weight: 600; color: var(--red); }
-  .tools-list { margin-top: 12px; }
   #theme-pick { display: inline-flex; }
 
   /* ── Pane (một workspace) ─────────────────────────────────────────────── */
@@ -883,6 +899,7 @@
     :is(#tab-team, #tab-agents, .drawer, #librarian-view, #tab-board, #bd-modal, #ws-list-view), :is(#tab-team, #tab-agents, .drawer, #librarian-view, #tab-board, #bd-modal, #ws-list-view) *,
     :is(#tab-team, #tab-agents, .drawer, #librarian-view, #tab-board, #bd-modal, #ws-list-view) *::before, :is(#tab-team, #tab-agents, .drawer, #librarian-view, #tab-board, #bd-modal, #ws-list-view) *::after {
       transition: none !important; animation: none !important; }
+    #settings-view :is(*, *::before, *::after) { transition: none !important; animation: none !important; }
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   }
   .crew-badge { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; flex: none;
@@ -1490,9 +1507,11 @@
        Mục nào đang mở do openPage() trong app.js quyết (data-sub). -->
   <section id="settings-view" class="page" hidden>
     <div class="page-wrap">
-      <div class="page-head"><h1>Settings</h1></div>
+      <div class="home-head"><h1>Settings</h1></div>
       <div class="set-cols">
         <nav class="set-nav" aria-label="Settings sections">
+          <button data-sub="general" onclick="openPage('settings', 'general')">
+            <svg class="ic"><use href="#i-theme"/></svg> General</button>
           <button data-sub="connections" onclick="mcpOpen()">
             <svg class="ic"><use href="#i-plug"/></svg> Connections</button>
           <button id="tools-item" data-sub="tools" onclick="toolsOpen()">
@@ -1503,53 +1522,60 @@
           <button data-sub="removed" onclick="unregOpen()"
             title="Agents you unregistered that still leave runs and transcripts behind">
             <svg class="ic"><use href="#i-trash"/></svg> Removed agents</button>
-          <button data-sub="general" onclick="openPage('settings', 'general')">
-            <svg class="ic"><use href="#i-theme"/></svg> General</button>
         </nav>
         <div class="set-body">
           <!-- MCP servers: đăng ký server MCP HTTP cho MỌI session (scope user, ghi thẳng vào
                ~/.claude.json). Không thuộc workspace nào. -->
-          <section id="mcp-modal" class="page-sec form-card" data-sub="connections" aria-labelledby="mcp-title">
-            <h3 id="mcp-title">Connections</h3>
-            <div class="hint">Tool servers registered for <b>every</b> session on this machine, in every
-              CLI installed here (<span id="mcp-clis">claude</span>) — the same user scope
-              <code>claude mcp add</code> / <code>agy mcp add</code> write to,
-              but without putting your token on a command line.</div>
-            <label>Built into Donezo</label>
+          <section id="mcp-modal" class="page-sec form-card" data-sub="connections" aria-labelledby="mcp-title" hidden>
+            <div class="sec-head"><h3 id="mcp-title">Connections</h3></div>
+            <p class="home-sum">Tools every agent on this computer can use.</p>
+            <details class="insp-help"><summary>How connections work</summary>
+              <div>Each connection is a tool server (MCP). Donezo adds it to every assistant installed here
+                (<span id="mcp-clis"></span>), for your whole user account: the same place <code>claude mcp add</code> and
+                <code>agy mcp add</code> write to in user scope, without your token on a command line. It first asks the server
+                for its tools (<code>tools/list</code>); if the server refuses, nothing is changed.</div></details>
+            <h4 class="home-h">Built into Donezo</h4>
             <div id="mcp-builtins" class="mcp-list"></div>
-            <label>Your servers</label>
+            <h4 class="home-h">Your servers</h4>
             <div id="mcp-list" class="mcp-list"></div>
-            <label>Add a server</label>
-            <input id="mcp-name" placeholder="name, e.g. story-studio" autocomplete="off" spellcheck="false">
-            <input id="mcp-url" placeholder="https://host/mcp" autocomplete="off" spellcheck="false">
-            <input id="mcp-token" type="password" autocomplete="off" spellcheck="false"
-              placeholder="bearer token — leave empty if the server needs none">
-            <div class="hint">The server is contacted with <code>tools/list</code> before anything is
-              written. A server that refuses leaves every config untouched.</div>
-            <div class="spawn-actions ai-actions">
-              <button class="secondary" onclick="mcpTest()">Test</button>
-              <button class="primary" onclick="mcpAdd()">Add</button>
+            <h4 class="home-h">Add a server</h4>
+            <div class="set-form">
+              <div><label for="mcp-name">Name</label>
+                <input id="mcp-name" placeholder="e.g. story-studio" autocomplete="off" spellcheck="false"></div>
+              <div><label for="mcp-url">Address</label>
+                <input id="mcp-url" placeholder="https://host/mcp" autocomplete="off" spellcheck="false"></div>
+              <div><label for="mcp-token">Access token (optional)</label>
+                <input id="mcp-token" type="password" autocomplete="off" spellcheck="false"
+                  placeholder="Leave empty if the server needs none"></div>
             </div>
-            <div id="mcp-msg" class="form-msg"></div>
+            <div class="st-acts">
+              <button class="primary" onclick="mcpAdd()">Add</button>
+              <button class="secondary" onclick="mcpTest()">Test</button>
+            </div>
+            <div id="mcp-msg" class="form-msg" aria-live="polite"></div>
           </section>
 
           <!-- Tools: ffmpeg & co. có trên PATH của tiến trình orchestrator chưa. -->
           <section id="tools-modal" class="page-sec form-card" data-sub="tools" aria-labelledby="tools-title" hidden>
-            <h3 id="tools-title">Media tools <span id="tools-n" class="tools-n"></span>
+            <div class="sec-head"><h3 id="tools-title">Media tools</h3><span id="tools-n" class="tools-n"></span>
               <span class="spacer"></span>
-              <button class="secondary" onclick="toolsOpen()">Re-check</button></h3>
-            <div class="hint">Agents edit video and audio by running these commands in their own terminal,
-              so they have to be installed on the machine running Donezo — nothing here ships
-              with it. Install what is missing, then press <b>Re-check</b>.</div>
+              <button class="secondary" onclick="toolsOpen()">Re-check</button></div>
+            <p id="tools-sum" class="home-sum"></p>
+            <details class="insp-help"><summary>Why these are needed</summary>
+              <div>Agents run these programs in their own terminal, so they have to be installed on the computer running
+                Donezo; none of them comes with it. A red dot on Settings means one that is not optional is missing.</div></details>
+            <div id="tools-fix"></div>
             <div id="tools-list" class="tools-list"></div>
             <div id="tools-msg" class="form-msg"></div>
           </section>
 
           <!-- Performance: CPU/RAM của máy, của server và từng tiến trình agent — máy chậm thì biết vì đâu. -->
           <section id="perf-modal" class="page-sec form-card" data-sub="performance" aria-labelledby="perf-title" hidden>
-            <h3 id="perf-title">Performance</h3>
+            <div class="sec-head"><h3 id="perf-title">Performance</h3></div>
+            <p class="home-sum">What Donezo and your agents are using right now.</p>
             <div id="perf-tips" class="perf-tips" aria-live="polite"></div>
-            <div id="perf-sum" class="perf-sum"></div>
+            <dl id="perf-sum" class="dr-facts"></dl>
+            <details class="insp-help"><summary>Numbers for a bug report</summary><div id="perf-page"></div></details>
             <table class="perf-table">
               <thead><tr><th>Agent</th><th>What</th><th>CPU</th><th>Memory</th><th>Running for</th></tr></thead>
               <tbody id="perf-rows"></tbody>
@@ -1559,29 +1585,32 @@
 
           <!-- Agent đã gỡ mà runs/signals/transcript còn nằm lại — xoá hẳn ở đây. -->
           <section id="unreg-modal" class="page-sec form-card" data-sub="removed" aria-labelledby="unreg-title" hidden>
-            <h3 id="unreg-title">Removed agents
+            <div class="sec-head"><h3 id="unreg-title">Removed agents</h3>
               <span class="spacer"></span>
-              <button id="unreg-all" class="danger" onclick="unregDelete()" hidden>Delete all</button></h3>
-            <div class="hint">Unregister keeps an agent's runs, signals and transcript. Deleting here removes
-              them for good. Signals it sent, its role SKILL file in the project folder and what you typed
-              in the CLI's own history file stay.</div>
+              <button id="unreg-all" class="danger" onclick="unregDelete()" hidden>Delete all</button></div>
+            <div id="unreg-about" hidden>
+              <p class="home-sum">Agents you removed keep their history here until you delete it.</p>
+              <details class="insp-help"><summary>What deleting removes, and what stays</summary>
+                <div>Deleting removes the agent's runs, the signals sent to it and its transcript for good. Signals it sent, its
+                  role SKILL file in the project folder and what you typed in the CLI's own history file stay.</div></details>
+            </div>
             <table class="perf-table unreg-table">
-              <thead><tr><th>Agent</th><th>Last active</th><th>Runs</th><th>Transcript</th><th></th></tr></thead>
+              <thead id="unreg-head" hidden><tr><th>Agent</th><th>Last active</th><th>Runs</th><th>Transcript</th><th></th></tr></thead>
               <tbody id="unreg-rows"></tbody>
             </table>
             <div id="unreg-msg" class="form-msg" aria-live="polite"></div>
           </section>
 
-          <section id="gen-sec" class="page-sec form-card" data-sub="general" aria-labelledby="gen-title" hidden>
-            <h3 id="gen-title">General</h3>
-            <label>Theme</label>
+          <section id="gen-sec" class="page-sec form-card" data-sub="general" aria-labelledby="gen-title">
+            <div class="sec-head"><h3 id="gen-title">General</h3></div>
+            <h4 class="home-h">Theme</h4>
             <div id="theme-pick" class="tabs" role="radiogroup" aria-label="Theme">
               <button class="tab" role="radio" data-theme-pref="auto" onclick="setTheme('auto')"
                 title="Follow this computer's setting">Auto</button>
               <button class="tab" role="radio" data-theme-pref="light" onclick="setTheme('light')">Light</button>
               <button class="tab" role="radio" data-theme-pref="dark" onclick="setTheme('dark')">Dark</button>
             </div>
-            <label>Notifications</label>
+            <h4 class="home-h">Notifications</h4>
             <label class="sg-chk"><input type="checkbox" id="notify-on" role="switch" aria-describedby="notify-help notify-why"
               onchange="notifyToggle(this)"> Desktop notifications</label>
             <div id="notify-help" class="hint">When a sub-agent passes or fails</div>

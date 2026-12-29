@@ -111,16 +111,16 @@ python session_orchestrator.py serve</code></pre>
 <p><code>signal</code> is the tool server built into Donezo. Agents use it to message each other, and the
 director uses it to delegate work. It speaks <em>MCP</em> (Model Context Protocol), the standard way a CLI gets extra tools.</p>
 <ol>
-  <li>In the left sidebar, click <span class="ui">Settings</span>. <span class="ui">Connections</span> opens first.</li>
+  <li>In the left sidebar, click <span class="ui">Settings</span>, then <span class="ui">Connections</span>.</li>
   <li>Next to <code>signal</code>, press <span class="ui">Connect</span>.</li>
 </ol>
 <figure>
-  <img src="images/connections.png" width="1440" height="900" alt="Settings open on Connections. The signal row reads not connected and has a Connect button. Below it is a form to add another server, filled in with a sample name and address.">
+  <img src="images/connections.png" width="1440" height="900" alt="Settings open on Connections. The signal row reads Not connected and has a Connect button. Below it is a form with labelled fields to add another server, filled in with a sample name and address.">
   <figcaption><span class="ui">Connections</span>, before pressing <span class="ui">Connect</span>. The sample server in the form below is optional.</figcaption>
 </figure>
 <p>Donezo tests the server first, then registers it with every CLI installed on this machine. The row now
-shows how many tools it has, with <span class="ui">Check</span> and <span class="ui">Remove</span> buttons. Agents
-already running pick it up after a restart.</p>
+shows how many tools it has and which assistants can use it. Click the row for its details and the
+<span class="ui">Check</span> and <span class="ui">Remove</span> buttons. Agents already running pick it up after a restart.</p>
 <details>
   <summary>Or connect by hand, once per CLI</summary>
   <pre><code>claude mcp add --transport http --scope user signal http://127.0.0.1:8992/signal/mcp

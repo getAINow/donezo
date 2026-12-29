@@ -1297,6 +1297,108 @@ if 'startsWith("ws_")' not in fn("spAutoCwd"):
     gaps.add("Project folder must not fill in a folder named after a workspace id")
 check("the New agent dialog shows names, not ids, and keeps Create in view", gaps, "renderSpawnPickers, .na-foot, spAutoCwd")
 
+# 24 · Settings: the five sections, drawn by their real functions on invented data. What a person sees = the HTML with
+# tags, tooltips and everything inside a closed <details> removed.
+def js_cut(start, end):
+    a = JS.find(start)
+    return JS[a:JS.index(end, a)] if a >= 0 else ""
+
+
+js = r"""process.env.TZ = "UTC"; const window = {}, els = {}, document = { activeElement: null, addEventListener() {} };
+const $ = (id) => els[id] ||= { innerHTML: "", textContent: "", hidden: false, classList: { toggle() {} }, addEventListener() {} };
+const homePaint = (id, html) => { $(id).innerHTML = html; }, keepOpen = (box, f) => f(), ic = (n) => `<svg ${n}></svg>`, ago = () => "3d", showMsg = () => {}, mcpErr = String;
+const toolsMark = () => {}; let answer; const api = async () => answer;
+""" + js_const("pl") + js_const("lastDir") + "".join(js_fn(n) for n in ("badge", "esc", "shortDateTime", "perfPaint")) \
+    + js_cut("const fmtMB", "\n// Số đo của trang này") \
+    + (js_cut("const TOOL_WHAT", "function toolsMark(") or js_cut("function toolRows(", "function toolsMark(")) \
+    + js_cut("async function toolsLoad(", "\nfunction toolsOpen(") \
+    + js_cut("const MCP_STATE", "async function mcpListClick(") + js_cut("let unregRows", "\nfunction unregOpen(") \
+    + js_cut("async function unregLoad(", "\n// i bỏ trống") + r"""
+const html = (...ids) => ids.map((i) => $(i).innerHTML || $(i).textContent).join("\n");
+const srv = (o) => ({ name: "design-notes", type: "http", url: "https://notes.example.com/mcp", token_hint: "••••9KdR", clis: ["claude"], checkable: true, ...o });
+const perf = (n) => ({ system: { cpu: 10, ram_used: 15e9, ram_total: 16e9 }, server: { cpu: 1, ram: 1e8, uptime: 90, lag_ms: 340 }, zombies: 1,
+  processes: Array.from({ length: n }, (_, i) => ({ kind: "terminal", agent: "bob", workspace: "shop", session: "s" + i, pid: i, ram: 5e8, cpu: 1, age: 60, processes: 1 })) });
+const gone = (o) => ({ name: "scraper", id: "x1", workspace: "shop", workspace_id: "w", cwd: "/home/robin/work/old-project", in_use: [], running: false, last: "2026-01-02T03:04:05Z", runs: 2, transcripts: 1, bytes: 9000, preview: "Task", ...o });
+(async () => {
+  const out = {};
+  mcpStatus = { "design-notes": { state: "rejected", detail: "HTTP 401" }, one: { state: "connected", tools: 1 }, far: { state: "unreachable", detail: "timeout" }, open: { state: "rejected" } };
+  answer = { clis: ["claude", "agy"], builtins: [], servers: [srv(), srv({ name: "one", clis: ["claude", "agy"] }), srv({ name: "far" }), srv({ name: "open", token_hint: "" }), srv({ name: "files", type: "stdio", url: "", command: "files-mcp", checkable: false })] };
+  await mcpLoad(false); out.mcp = html("mcp-list");
+  const tool = (name, o) => ({ name, command: name, what: "Used by `" + name + "`", note: "", path: "", required: true, site: "https://example.com/" + name, install: "sudo apt install ffmpeg", ...o });
+  answer = { tools: [tool("ffmpeg"), tool("ffprobe"), tool("SoX", { install: "", required: false }), tool("ImageMagick", { install: "", path: "/usr/bin/magick" })], missing: 2 };
+  await toolsLoad(); out.tools = html("tools-sum", "tools-fix", "tools-list");
+  perfPaint(perf(1), { refreshes: 1, terms: 1 }); out.perf1 = html("perf-tips", "perf-sum"); out.perfPage = html("perf-page"); out.perfRows = html("perf-rows");
+  perfPaint(perf(6), { refreshes: 2, terms: 2 }); out.perf6 = html("perf-tips", "perf-sum");
+  answer = { agents: [gone()] }; await unregLoad(); out.gone = html("unreg-rows"); out.all1 = $("unreg-all").hidden;
+  answer = { agents: [gone(), gone({ in_use: ["bob"] }), gone()] }; await unregLoad(); out.all2 = $("unreg-all").hidden;
+  answer = { agents: [] }; await unregLoad(); out.none = html("unreg-rows");
+  console.log(JSON.stringify(out));
+})();"""
+sets, err = {}, ""
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20, env={**os.environ})
+    sets = json.loads(r.stdout) if r.returncode == 0 and r.stdout else {}
+    err = next((x for x in r.stderr.splitlines() if "Error" in x), "?")
+except FileNotFoundError:
+    sets = None   # no node: the structural checks still run
+
+
+def shut(h):
+    """What shows before anything is opened."""
+    h = re.sub(r"(<details\b[^>]*>\s*<summary\b.*?</summary>).*?</details>", r"\1", h, flags=re.S)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", h)).strip()
+
+
+def check_set(name, rules, hint, extra=()):
+    bad = {why for good, why in extra if not good}
+    if sets == {}:
+        bad.add("Settings does not draw on sample data: " + err)
+    elif sets:
+        bad |= {why for good, why in rules if not good(sets)}
+    check("Settings: " + name, bad, hint)
+
+
+sec = {k: v for v, k in re.findall(r'(<section [^>]*data-sub="([a-z]+)".*?</section>)', HTML, re.S)}
+nav = re.findall(r'data-sub="(\w+)"', HTML[HTML.index('class="set-nav"'):HTML.index('class="set-body"')])
+check_set("General is first and opens when no section is named", [], "SUBS, openPage, .set-nav", [
+    (nav[0] == "general" and nav == re.findall(r'"(\w+)"', re.search(r"settings: \[(.*?)\]", JS).group(1)), "the menu and SUBS.settings list the same sections, General first"),
+    ("sub = SUBS[view][0]" in js_fn("openPage") and "SUB[view]]" not in js_fn("openPage"), "openPage without a section goes to the first one, not the last one used"),
+    (" hidden>" not in sec["general"].split("\n")[0] and " hidden>" in sec["connections"].split("\n")[0], "General is the section the page starts with")])
+check_set("the Add a server fields keep a label and a gap", [], "#mcp-modal .set-form", [
+    (all(re.search(rf'<label for="{i}">[^<]+</label>\s*<input id="{i}"', sec["connections"]) for i in ("mcp-name", "mcp-url", "mcp-token")), "each field needs its own visible <label for>, a placeholder goes away when you type"),
+    (re.search(r"\.set-form \{[^}]*gap: 12px", HTML), "the fields must not touch")])
+check_set("Connections speaks plainly until the help is opened", [], "#mcp-modal", [
+    (not [w for w in ("claude mcp add", "agy mcp add", "user scope", "tools/list", "bearer") if w in shut(sec["connections"]).lower() + " ".join(re.findall(r'placeholder="([^"]*)"', sec["connections"])).lower()],
+     "command names and MCP terms belong in the help that opens")])
+check_set("a server row shows its name, one status and who uses it", [
+    (lambda o: o["mcp"].count("<details") == 5 and not re.search(r"https?:|\bhttp\b|\bstdio\b|9KdR|files-mcp", shut(o["mcp"])), "type, address, command and token tail wait in the details"),
+    (lambda o: all(x in o["mcp"] for x in ("https://notes.example.com/mcp", "9KdR", "stdio", "files-mcp", "HTTP 401")), "the details must still hold type, address, token tail and the problem"),
+    (lambda o: all(x in shut(o["mcp"]) for x in ("Token refused", "Needs a token", "Can't reach it", "Connected · 1 tool ", "Starts with the agent")), "one status in plain words, with the right plural"),
+    (lambda o: "✓ Claude" in shut(o["mcp"]) and "Gemini off" in shut(o["mcp"]) and "agy" not in shut(o["mcp"]), "Claude and Gemini by name, on or off readable without colour"),
+    (lambda o: o["mcp"].count("data-mcp-rm=") == 5 and o["mcp"].count("data-mcp-check=") == 4, "Remove on every row, Check on every row that can be checked")], "mcpRow, mcpChip")
+check_set("missing media tools share one install block", [
+    (lambda o: o["tools"].count("sudo apt install ffmpeg") == 1, "tools with the same command share one line"),
+    (lambda o: o["tools"].lower().count("other ways to install") == 1, "other ways to install shows once"),
+    (lambda o: "`" not in o["tools"] and "/usr/bin" not in shut(o["tools"]) and "/usr/bin/magick" in o["tools"], "no backticks, and a path only in the tooltip"),
+    (lambda o: "https://example.com/SoX" in o["tools"], "a tool without a known command still links to its site")], "toolFix, toolRows", [
+    (re.search(r"\.set-body :is\(a, \.set-link\) \{ color: var\(--accent\)", HTML), "links use the accent colour, not the browser's blue")])
+check_set("Performance says each fact once", [
+    (lambda o: "1 terminal open" in shut(o["perf1"]) and "6 terminals open" in shut(o["perf6"]) and "1 terminals" not in o["perf1"] + o["perfPage"], "1 terminal, 6 terminals"),
+    (lambda o: o["perf6"].count("340 ms") == 1 and o["perf6"].count("14.0 GB") == 1, "the numbers stand in the lines below the tips, once"),
+    (lambda o: "This page" not in o["perf6"] and "1 redraw in" in o["perfPage"], "the page's own numbers have their own line"),
+    (lambda o: 'data-sid="s0"' in o["perfRows"] and "perfAgent(" in o["perfRows"], "a name opens its agent")], "perfPaint, perfAgent", [
+    (re.search(r'<details class="insp-help"><summary>[^<]+</summary><div id="perf-page">', HTML), "#perf-page sits behind a line that opens"),
+    ("palFocusAgent(s)" in JS[JS.find("async function perfAgent("):][:300], "perfAgent uses the app's own way to open an agent")])
+check_set("a removed agent's workspace, folder and date cannot overlap", [
+    (lambda o: "old-project" in shut(o["gone"]) and "/home" not in shut(o["gone"]) and 'title="/home/robin/work/old-project"' in o["gone"], "the folder's last part shows, the full path is its tooltip"),
+    (lambda o: "3d ago" in shut(o["gone"]) and 'title="2026-01-02 03:04"' in o["gone"], "a relative date with the full one in its tooltip")], "unregLoad, .unreg-table", [
+    (re.search(r"\.unreg-table td:first-child :is\(b, div, \.hint\) \{[^}]*display: block;[^}]*text-overflow: ellipsis", HTML), "text-overflow does nothing on an inline element: the cut-off rule needs display: block")])
+check_set("Delete all is a quiet button beside the heading", [
+    (lambda o: o["all1"] is True and o["all2"] is False, "it shows only with two or more rows that can be deleted"),
+    (lambda o: shut(o["none"]) == "No removed agents.", "one sentence when there is nothing")], "#unreg-all, .set-body", [
+    (not [h for h in re.findall(r"<h3.*?</h3>", "".join(sec.values()), re.S) if "<button" in h], "a button inside a heading takes the heading's text size"),
+    (re.search(r"\.set-body :is\(\.primary, \.secondary, \.danger:not\(\.icon-btn\)\) \{[^}]*font-size: 11\.5px", HTML), "one button size on the whole screen")])
+
 if fails:
     print("\n" + "\n\n".join(fails))
     sys.exit(1)

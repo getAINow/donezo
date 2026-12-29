@@ -58,32 +58,7 @@
 <p class="lead">What is on the Settings page, how to configure the server, and what to do when something goes wrong.</p>
 
 <h2 id="sections">Settings sections</h2>
-<p>Open <span class="ui">Settings</span> in the sidebar.</p>
-
-<h3 id="connections">Connections</h3>
-<p>Tool servers (MCP servers) for every agent on this machine, in every CLI installed here.</p>
-<ul>
-  <li><span class="ui">Built into Donezo</span>: <code>signal</code>, which you
-    <a href="getting-started.html#connect">connect once</a>.</li>
-  <li><span class="ui">Your servers</span>: servers you added. <span class="ui">Check</span> tests one. A small tag shows which CLI has it.</li>
-  <li><span class="ui">Add a server</span>: enter a name, an address and an optional token. <span class="ui">Test</span> tries it
-    without saving. <span class="ui">Add</span> tests first and writes nothing if the server refuses.</li>
-</ul>
-
-<h3 id="media-tools">Media tools</h3>
-<p>Agents can edit video and audio by running commands such as <code>ffmpeg</code> in their own terminal. This page shows
-which of those commands are installed on the machine: ffmpeg, ffprobe and ImageMagick are the main ones; yt-dlp, SoX and
-ExifTool are optional. Nothing here ships with the app. If a main one is missing, a red dot appears on
-<span class="ui">Settings</span>. Install it, then press <span class="ui">Re-check</span>. You can ignore this page if your agents do not touch media.</p>
-
-<h3 id="performance">Performance</h3>
-<p>CPU and memory for the computer, Donezo and this page, plus a table of each agent's processes. It also gives
-plain advice, such as closing terminals you are not using. Each open terminal is a whole CLI program, so they add up.</p>
-
-<h3 id="removed-agents">Removed agents</h3>
-<p><span class="ui">Unregister</span> takes an agent off the Agents tab but keeps its runs, messages and transcript. This page
-deletes those for good, one at a time or with <span class="ui">Delete all</span>. What the agent sent, its playbook file
-in the project folder, and what you typed in the CLI's own history stay.</p>
+<p>Open <span class="ui">Settings</span> in the sidebar. It starts on <span class="ui">General</span>.</p>
 
 <h3 id="general">General</h3>
 <p>The theme: <span class="ui">Auto</span> follows your computer, or choose <span class="ui">Light</span> or
@@ -92,6 +67,35 @@ in the project folder, and what you typed in the CLI's own history stay.</p>
 notification when a sub-agent passes or fails, or a checked handoff ends, in any workspace. Click it to open that
 workspace's <span class="ui">Team</span> tab. The dashboard must stay open in a browser tab, which may be in the background.
 Nothing is sent later for results that arrived while it was closed. The choice is kept per browser.</p>
+
+<h3 id="connections">Connections</h3>
+<p>Tool servers (MCP servers) for every agent on this machine, in every CLI installed here.</p>
+<ul>
+  <li><span class="ui">Built into Donezo</span>: <code>signal</code>, which you
+    <a href="getting-started.html#connect">connect once</a>.</li>
+  <li><span class="ui">Your servers</span>: servers you added. Each row shows whether the server answers and
+    which assistants (Claude, Gemini) can use it. Click a row for its address and token ending, and to
+    <span class="ui">Check</span> or <span class="ui">Remove</span> it.</li>
+  <li><span class="ui">Add a server</span>: enter a name, an address and an optional token. <span class="ui">Test</span> tries it
+    without saving. <span class="ui">Add</span> tests first and writes nothing if the server refuses.</li>
+</ul>
+
+<h3 id="media-tools">Media tools</h3>
+<p>Agents can edit video and audio by running commands such as <code>ffmpeg</code> in their own terminal. This page shows
+which of those commands are installed on the machine: ffmpeg, ffprobe and ImageMagick are the main ones; yt-dlp, SoX and
+ExifTool are optional. Nothing here ships with the app. If a main one is missing, a red dot appears on
+<span class="ui">Settings</span>. The <span class="ui">Install</span> block lists
+the line to paste into a terminal for each missing one; run it, then press <span class="ui">Re-check</span>. You can ignore this page if your agents do not touch media.</p>
+
+<h3 id="performance">Performance</h3>
+<p>Plain advice first, such as closing terminals you are not using: each open terminal is a whole CLI program, so they
+add up. Below it, CPU and memory for the computer, Donezo and the agents, and a table of each agent's processes. Click an
+agent's name to open it. <span class="ui">Numbers for a bug report</span> holds measurements of the dashboard page itself.</p>
+
+<h3 id="removed-agents">Removed agents</h3>
+<p><span class="ui">Unregister</span> takes an agent off the Agents tab but keeps its runs, messages and transcript. This page
+deletes those for good, one at a time or with <span class="ui">Delete all</span>. What the agent sent, its playbook file
+in the project folder, and what you typed in the CLI's own history stay.</p>
 
 <h2 id="env">The <code>.env</code> file</h2>
 <p>Put settings in a file named <code>.env</code> next to <code>session_orchestrator.py</code> (or next to
