@@ -934,7 +934,17 @@ if "if (html !== worldHtml)" not in fn("renderCanvas"):
     gaps.add("a refresh that changes nothing must leave the cards alone (their pulsing dots restart)")
 if ":is(#tab-team, #tab-agents, .drawer" not in HTML:
     gaps.add("all motion in the Agents tab must stop under prefers-reduced-motion")
-check("the Agents tab does not animate on refresh or under reduced motion", gaps, "the inspector flickers every few seconds")
+if not re.search(r"#tab-agents :is\(button, \.agent-card\)[^{]*\{ transition: none; \}", HTML):
+    gaps.add("buttons in the tab must not fade: a refresh rebuilds the one under the pointer and replays the fade")
+check("the Agents tab does not animate on hover, on refresh or under reduced motion", gaps, "the inspector flickers every few seconds")
+
+# The picker's list is written into the card by hand, so the "unchanged cards stay" skip must not keep it.
+gaps = set()
+if not re.search(r'\nasync function fillTermSessions\((?:(?!\n}\n).)*worldHtml = "";', JS, re.S):
+    gaps.add("a filled session picker must be redrawn by the next refresh")
+if not re.search(r"\nasync function showCliSessions\((?:(?!\n}\n).)*renderCanvas\(", JS, re.S):
+    gaps.add("a reloaded session list must reach the pickers at once")
+check("a deleted CLI session leaves the card's session picker", gaps, "the picker offers a session that no longer exists")
 
 gaps = set()
 wl = fn("renderWinList")

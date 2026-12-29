@@ -987,6 +987,8 @@
 
   /* ── Agents: main area + right column (window list over the inspector) ── */
   #tab-agents { position: relative; }
+  /* Dữ liệu về là nút dưới con trỏ bị dựng lại: còn transition thì nó mờ lại từ đầu mỗi lần refresh. */
+  #tab-agents :is(button, .agent-card), #tab-agents .split::after { transition: none; }
   .ag-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--canvas); }
   .ag-tools { position: absolute; top: 18px; right: 18px; z-index: 2; }
   .ag-tools #ag-side-btn { height: 28px; padding: 0 12px; font-size: 12px; }

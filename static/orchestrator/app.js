@@ -1386,7 +1386,6 @@ async function setTermSid(sid, name, chosen, cli) {
     let msg = String(e);
     try { const j = JSON.parse(e); if (j && j.error) msg = j.error; } catch (_) {}
     alert("Could not pin that session: " + msg);
-    worldHtml = "";   // ô chọn đang hiện phiên không ghim được: lần vẽ sau phải dựng lại
   }
   await reconnectTerm(sid, name);
 }
@@ -1448,6 +1447,7 @@ async function fillTermSessions(el, sid, cli) {
     + `${esc(x.preview || x.id.slice(0, 8))}</option>`).join("");
   el.value = cur;
   if (el.value !== cur) el.value = "";   // phiên cũ không còn trong danh sách
+  worldHtml = "";   // ô này giờ khác bản đã vẽ: lần vẽ sau dựng lại, mở lại thì nạp từ sessCache
 }
 window.fillTermSessions = fillTermSessions;
 
@@ -2226,8 +2226,7 @@ async function showCliSessions(sid, cli) {
   if (!s) return;
   try { await loadCliSessions(sid, s.cwd || "", cli, true); }
   catch (e) { alert("Could not list the sessions: " + e); return; }
-  paintResumeLabels();   // cache vừa đổi → nhãn trên header phải theo, không đợi render sau
-  renderInspector();
+  renderCanvas(cvLast.sessions, cvLast.signals);   // cache vừa đổi → nhãn, ô chọn phiên và inspector theo ngay
 }
 window.showCliSessions = showCliSessions;
 
