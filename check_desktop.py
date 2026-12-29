@@ -8,6 +8,8 @@ needs neither pywebview nor a display.
     python3 check_desktop.py
 """
 import atexit
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -17,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 from pathlib import Path
 
 for stream in (sys.stdout, sys.stderr):
@@ -195,6 +198,73 @@ raise SystemExit(a.main(show=show))
     assert opened == [URL] and len(servers()) == 1 and app.healthy(URL), (opened, servers())
     assert app.main(show=close()) == 0 and port_free()
     print("ok   no pywebview: the server starts and the browser opens")
+
+    # (g) The probe's verdict on graphics (faked here): never a window as-is when it cannot draw.
+    set_status("idle")
+    real_run, real_execv, real_platform = subprocess.run, os.execv, sys.platform
+    real_lib, lib = app.SYSTEM_LIBSTDCXX, os.path.join(tmp, "libstdc++.so.6")
+    Path(lib).touch()
+
+    class Restarted(BaseException):
+        pass
+
+    def restart(exe, argv):
+        assert (exe, argv) == (sys.executable, app.SELF)
+        raise Restarted
+
+    def probes(code, stderr, preload_helps=False):
+        def run(cmd, *a, **kw):
+            if cmd[-1:] != ["--probe"]:
+                return real_run(cmd, *a, **kw)
+            ok = code == 0 or (preload_helps and lib in (kw.get("env") or os.environ).get("LD_PRELOAD", ""))
+            return subprocess.CompletedProcess(cmd, 0 if ok else code, "", "" if ok else stderr)
+        subprocess.run = run
+
+    def launch():
+        opened, errors, was = [], io.StringIO(), dict(os.environ)
+        with contextlib.redirect_stderr(errors):
+            assert app.main(browse=opened.append) == 0
+        return opened, errors.getvalue(), was
+
+    sys.modules["webview"] = types.ModuleType("webview")
+    app.SYSTEM_LIBSTDCXX, os.execv, sys.platform = lib, restart, "linux"
+    old_env = dict(os.environ)
+    try:
+        os.environ.pop("LD_PRELOAD", None)
+        for code, stderr in ((1, app.NO_GRAPHICS), (-6, "QRhiGles2: Failed to create context")):
+            probes(code, stderr)
+            opened, said, _ = launch()
+            assert opened == [URL] and said.count("\n") == 1 and "Anaconda/conda" in said \
+                and "system Python" in said and "pip install" not in said, (opened, said)
+        probes(1, app.NO_GRAPHICS, preload_helps=True)
+        os.environ["LD_PRELOAD"] = "mine.so"
+        said = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(said):
+                app.load_webview()
+            raise AssertionError("no restart")
+        except Restarted:
+            pass
+        assert os.environ["LD_PRELOAD"] == f"mine.so:{lib}" and "Anaconda/conda" in said.getvalue()
+        assert app.load_webview() is sys.modules["webview"]      # the restarted launcher: no second restart
+        probes(1, app.NO_GRAPHICS)      # still broken after the restart: the browser, no loop
+        assert launch()[0] == [URL]
+        os.environ.pop("LD_PRELOAD")
+        probes(1, "qt.qpa.xcb: could not connect to display")
+        opened, said, _ = launch()
+        assert opened == [URL] and "Anaconda" not in said and "connect to display" in said, said
+        probes(0, "")
+        was = dict(os.environ)
+        assert app.load_webview() is sys.modules["webview"]
+        added = {k for k in os.environ if k not in was}
+        assert added <= {"PYWEBVIEW_GUI", "QT_API"} and "LD_PRELOAD" not in os.environ, added
+    finally:
+        subprocess.run, os.execv, sys.platform, app.SYSTEM_LIBSTDCXX = real_run, real_execv, real_platform, real_lib
+        os.environ.clear()
+        os.environ.update(old_env)
+        del sys.modules["webview"]
+    assert app.main(show=close()) == 0 and port_free()
+    print("ok   no graphics: restart with the system libstdc++, else the browser with the cause; healthy: no change")
 
     # (b) + (c) A server started by hand is used, never stopped. The leftover record names a live
     # process that is not a server: the pid was reused.

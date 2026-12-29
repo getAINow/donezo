@@ -6,6 +6,9 @@ running one or starts one in the background, and on close stops only a server a 
 
     pip install -r requirements.txt -r requirements-desktop.txt
     python donezo_app.py
+
+On Linux make the environment with the system Python (/usr/bin/python3 -m venv), not Anaconda's: its
+older libstdc++ keeps the graphics driver from loading, so the window cannot draw.
 """
 import html
 import json
@@ -29,6 +32,9 @@ SELF = [sys.executable, str(Path(__file__).resolve())]
 SERVE = [sys.executable, "-u", str(Path(so.__file__).resolve()), "serve"]
 START_TIMEOUT = 60
 STOP_TIMEOUT = 30
+# shortcut: the Debian/Ubuntu x86_64 path only, add others when such a machine needs the retry.
+SYSTEM_LIBSTDCXX = "/usr/lib/x86_64-linux-gnu/libstdc++.so.6"
+NO_GRAPHICS = "graphics cannot start"
 
 KEEP_QUESTION = "Agents are still working. Keep them running in the background?"
 QUIT_QUESTION = "Stop all agents and quit Donezo?"
@@ -42,6 +48,10 @@ class StartFailed(Exception):
 
 class NoWindow(Exception):
     """pywebview or the GUI toolkit under it does not work here."""
+
+    def __init__(self, why, fix=None):
+        super().__init__(why)
+        self.fix = fix      # None: the desktop requirements are what is missing
 
 
 # ── Server ───────────────────────────────────────────────────────────────────
@@ -200,14 +210,35 @@ def load_webview():
         import webview
     except ImportError as e:
         raise NoWindow(str(e)) from None
-    # With no display or a missing system library Qt aborts the whole process: let a spare one find out.
-    r = subprocess.run([*SELF, "--probe"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace",
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if r.returncode:
-        said = r.stderr.strip().splitlines() or [f"exit code {r.returncode}"]
-        raise NoWindow(said[-1 if said[0].startswith("Traceback") else 0])
-    return webview
+    # With no display, a missing system library or no usable graphics Qt aborts, or shows a window it
+    # never draws: let a spare process find out.
+    r = _probe()
+    if not r.returncode:
+        return webview
+    said = r.stderr.strip().splitlines() or [f"exit code {r.returncode}"]
+    why = said[-1 if said[0].startswith("Traceback") else 0]
+    if not sys.platform.startswith("linux"):
+        raise NoWindow(why)
+    # Anaconda's python loads its own older libstdc++, which the system's graphics driver cannot use.
+    preload = os.environ.get("LD_PRELOAD", "")
+    if os.path.exists(SYSTEM_LIBSTDCXX) and SYSTEM_LIBSTDCXX not in preload:     # present: tried already
+        preload = f"{preload}:{SYSTEM_LIBSTDCXX}" if preload else SYSTEM_LIBSTDCXX
+        if not _probe({**os.environ, "LD_PRELOAD": preload}).returncode:
+            print("Graphics did not start with this Python's libstdc++ (Anaconda/conda does this): "
+                  "restarting with the system one.", file=sys.stderr, flush=True)
+            os.environ["LD_PRELOAD"] = preload      # only a new process reads it
+            os.execv(sys.executable, SELF)
+    # A negative code is a crash; "display" is Qt saying there is none, which is another matter.
+    if (NO_GRAPHICS in r.stderr or r.returncode < 0) and "connect to display" not in r.stderr:
+        raise NoWindow(f"{NO_GRAPHICS}, likely because this is an Anaconda/conda Python",
+                       "create the environment with the system Python (/usr/bin/python3 -m venv)")
+    raise NoWindow(why)
+
+
+def _probe(env=None):
+    return subprocess.run([*SELF, "--probe"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def probe():
@@ -218,6 +249,13 @@ def probe():
         initialize()
     except webview.WebViewException as e:
         sys.exit(str(e))
+    # Importing the toolkit is not drawing with it. QT_QUICK_BACKEND=software draws without OpenGL.
+    if "webview.platforms.qt" in sys.modules and os.environ.get("QT_QUICK_BACKEND") != "software":
+        from qtpy.QtGui import QOpenGLContext
+        from qtpy.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication(sys.argv[:1])     # noqa: F841 — must stay alive
+        if not QOpenGLContext().create():
+            sys.exit(NO_GRAPHICS)
 
 
 def show_window(url, home, on_close, on_quit):
@@ -306,8 +344,9 @@ def main(show=show_window, browse=webbrowser.open, error=show_error):
                  lambda ask: decided(close_action(running_agents(url), bool(started_server(home)), ask)),
                  lambda ask: decided(quit_action(bool(started_server(home)), ask)))
         except NoWindow as e:
-            print(f"No desktop window ({e}). To get one: {sys.executable} -m pip install -r "
-                  f"{so._app_dir() / 'requirements-desktop.txt'}. Opening {url} in your browser; "
+            fix = e.fix or (f"{sys.executable} -m pip install -r "
+                            f"{so._app_dir() / 'requirements-desktop.txt'}")
+            print(f"No desktop window ({e}). To get one: {fix}. Opening {url} in your browser; "
                   "the server keeps running in the background.", file=sys.stderr)
             browse(url)
             return 0
