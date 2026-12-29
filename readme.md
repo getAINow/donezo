@@ -39,7 +39,7 @@ role works like a director, handing its work to sub-agents that a verifier check
 - Role playbooks that fill themselves in from the project, and an Update playbook button that
   refreshes one from the current template without losing your changes.
 - A VS Code style editor with Vim modes on every agent's project, with Source Control across all its git repos. Nothing to install.
-  It and a folder browser open beside the agent's terminal, with a draggable divider.
+  It opens beside the agent's terminal, with a draggable divider.
 - Workspaces (isolated folders and agents) in groups. One shows at a time; Ctrl/⌘K opens any.
 - Guard rails: approval gate, ping-pong and daily caps, kill switch, one prompt at a time per
   agent, reachable from your own machine only by default.
