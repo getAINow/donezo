@@ -126,6 +126,16 @@ python session_orchestrator.py serve
 
 Then open <http://localhost:8992>.
 
+**Open it as an app** (its own window, in your app menu or Start menu, and as the `donezo` command). In the same
+environment:
+
+```bash
+pip install -r requirements-desktop.txt
+python donezo_app.py --install-shortcut    # --remove-shortcut undoes it
+```
+
+On Linux, make the environment with the system Python (`/usr/bin/python3`), not Anaconda's.
+
 ### 3. Connect the agents' tools
 
 In the dashboard, open **Settings › Connections** and press **Connect** next to `signal`. It
