@@ -103,6 +103,16 @@ python session_orchestrator.py serve</code></pre>
 
 <p>Then open <code>http://localhost:8992</code> in your browser. You land on <span class="ui">Home</span>.</p>
 
+<h3 id="app">Open Donezo as an app</h3>
+<p>Donezo can also run in its own window, started like any other app. In the <code>donezo</code> folder, with the
+virtual environment active:</p>
+<pre><code>pip install -r requirements-desktop.txt
+python donezo_app.py --install-shortcut</code></pre>
+<p>Then find <strong>Donezo</strong> in the Start menu (Windows), in Spotlight or Launchpad (macOS), or in your app
+menu (Linux). You can also type <code>donezo</code> in a terminal. On Linux, create the environment with the system
+Python (<code>/usr/bin/python3</code>), not Anaconda's. To remove the shortcut, run
+<code>python donezo_app.py --remove-shortcut</code>.</p>
+
 <h2 id="connect">2. Connect <code>signal</code></h2>
 <p><code>signal</code> is the tool server built into Donezo. Agents use it to message each other, and the
 director uses it to delegate work. It speaks <em>MCP</em> (Model Context Protocol), the standard way a CLI gets extra tools.</p>

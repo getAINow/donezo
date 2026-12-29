@@ -6,6 +6,7 @@ running one or starts one in the background, and on close stops only a server a 
 
     pip install -r requirements.txt -r requirements-desktop.txt
     python donezo_app.py
+    python donezo_app.py --install-shortcut     # app menu entry and `donezo` command; --remove-shortcut
 
 On Linux make the environment with the system Python (/usr/bin/python3 -m venv), not Anaconda's: its
 older libstdc++ keeps the graphics driver from loading, so the window cannot draw.
@@ -14,6 +15,10 @@ import html
 import json
 import logging
 import os
+import plistlib
+import re
+import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -28,8 +33,10 @@ import psutil
 import session_orchestrator as so   # loads .env, so host, port and data folder are the server's own
 
 SELF = [sys.executable, str(Path(__file__).resolve())]
+# The Start Menu runs pythonw.exe. A server without a console would flash one for every agent it starts.
+PYTHON = re.sub(r"pythonw\.exe$", "python.exe", sys.executable, flags=re.I)
 # -u: the log must show the server's lines as they happen, not when a buffer fills.
-SERVE = [sys.executable, "-u", str(Path(so.__file__).resolve()), "serve"]
+SERVE = [PYTHON, "-u", str(Path(so.__file__).resolve()), "serve"]
 START_TIMEOUT = 60
 STOP_TIMEOUT = 30
 # shortcut: the Debian/Ubuntu x86_64 path only, add others when such a machine needs the retry.
@@ -258,10 +265,28 @@ def probe():
             sys.exit(NO_GRAPHICS)
 
 
+def identify():
+    """Linux: name the window "donezo", so the dock matches it to donezo.desktop and shows the icon."""
+    if not sys.platform.startswith("linux") or os.environ.get("PYWEBVIEW_GUI") != "qt":
+        return None
+    try:
+        from qtpy.QtGui import QIcon
+        from qtpy.QtWidgets import QApplication
+    except ImportError:
+        return None
+    # pywebview reuses this instance. argv[0] and the name are the two halves of WM_CLASS.
+    app = QApplication.instance() or QApplication(["donezo"])
+    app.setApplicationName("donezo")
+    app.setDesktopFileName("donezo")
+    app.setWindowIcon(QIcon(str(ICON)))
+    return app
+
+
 def show_window(url, home, on_close, on_quit):
     """Show the dashboard until on_close(ask) or on_quit(ask) returns True."""
     webview = load_webview()
     from webview.menu import Menu, MenuAction
+    qt = identify()     # noqa: F841 — must stay alive
     window = webview.create_window("Donezo", url, width=1300, height=850, text_select=True)
     done, asking = threading.Event(), threading.Lock()
 
@@ -312,10 +337,18 @@ def show_error(text):
         webview = load_webview()
     except NoWindow:
         return      # already printed
+    qt = identify()     # noqa: F841 — must stay alive
     webview.create_window("Donezo", html=f"<pre style='font:15px sans-serif;white-space:pre-wrap;"
                                          f"margin:2em'>{html.escape(text)}</pre>",
                           width=640, height=320, text_select=True)
     webview.start()
+
+
+def say(home, text):
+    """Print, and keep in the log: a start from the app menu has no terminal."""
+    print(text, file=sys.stderr)
+    with open(home / "launcher.log", "a", encoding="utf-8") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
 
 
 def main(show=show_window, browse=webbrowser.open, error=show_error):
@@ -329,7 +362,7 @@ def main(show=show_window, browse=webbrowser.open, error=show_error):
         try:
             ensure_server(url, SERVE, home)
         except StartFailed as e:
-            print(e, file=sys.stderr)
+            say(home, str(e))
             error(str(e))
             return 1
         action = "leave"    # also when the window goes away without a decision, e.g. at logout
@@ -346,8 +379,8 @@ def main(show=show_window, browse=webbrowser.open, error=show_error):
         except NoWindow as e:
             fix = e.fix or (f"{sys.executable} -m pip install -r "
                             f"{so._app_dir() / 'requirements-desktop.txt'}")
-            print(f"No desktop window ({e}). To get one: {fix}. Opening {url} in your browser; "
-                  "the server keeps running in the background.", file=sys.stderr)
+            say(home, f"No desktop window ({e}). To get one: {fix}. Opening {url} in your browser; "
+                      "the server keeps running in the background.")
             browse(url)
             return 0
         if action == "stop":
@@ -357,9 +390,161 @@ def main(show=show_window, browse=webbrowser.open, error=show_error):
         lock.close()
 
 
+# ── Shortcut: app menu entry and `donezo` command ─────────────────────────────
+
+ICON = Path(__file__).resolve().parent / "static" / "orchestrator" / "icon-256.png"
+MARKER = "X-Donezo-Generated=1"
+HAND_MADE = "Made by hand on 2026-12-29; safe to delete."
+COMMENT = "Run a team of coding agents on your own machine"
+
+
+def _replaceable(path):
+    """True when install may write here: nothing there, our own file, or one of the two hand-made ones."""
+    if path.is_symlink():
+        return False
+    if not path.exists():
+        return True
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False
+    if _marked(data) or HAND_MADE.encode() in data:
+        return True
+    return path.name == "donezo.desktop" and bool(re.search(rb"(?m)^Exec=.*/\.local/bin/donezo\s*$", data))
+
+
+def _marked(data):
+    return MARKER.encode() in data or MARKER.encode("utf-16-le") in data     # .lnk text is UTF-16
+
+
+def _desktop_arg(arg):
+    """One quoted Exec argument, escaped as the Desktop Entry specification says."""
+    arg = re.sub(r'(["`$\\])', r"\\\1", arg)
+    return '"' + arg.replace("\\", "\\\\").replace("%", "%%") + '"'
+
+
+def _command(path_extra=""):
+    path = f'PATH="$PATH":{shlex.quote(path_extra)}\nexport PATH\n' if path_extra else ""
+    return f'#!/bin/sh\n# {MARKER}\n{path}exec {shlex.join(SELF)} "$@"\n'.encode()
+
+
+def _linux_files():
+    data = Path(os.environ.get("XDG_DATA_HOME", ""))
+    if not data.is_absolute():
+        data = Path.home() / ".local" / "share"
+    entry = ("[Desktop Entry]\nType=Application\nName=Donezo\n"
+             f"Comment={COMMENT}\nExec={' '.join(map(_desktop_arg, SELF))}\n"
+             f"Icon={str(ICON).replace(chr(92), chr(92) * 2)}\nTerminal=false\nCategories=Development;\n"
+             f"StartupNotify=true\nStartupWMClass=donezo\n{MARKER}\n")
+    return [(data / "applications" / "donezo.desktop", entry.encode(), 0o644),
+            (Path.home() / ".local" / "bin" / "donezo", _command(), 0o755)]
+
+
+def _mac_files():
+    contents = Path.home() / "Applications" / "Donezo.app" / "Contents"
+    png = ICON.read_bytes()
+    # An .icns is a list of (type, length, data): ic08 is a 256 px PNG; the second entry is the marker.
+    chunks = b"".join(kind + (8 + len(d)).to_bytes(4, "big") + d
+                      for kind, d in ((b"ic08", png), (b"dnzo", MARKER.encode())))
+    plist = plistlib.dumps({
+        "CFBundleName": "Donezo", "CFBundleIdentifier": "io.github.getainow.donezo",
+        "CFBundleExecutable": "donezo", "CFBundleIconFile": "donezo.icns",
+        "CFBundlePackageType": "APPL", "X-Donezo-Generated": 1, "CFBundleGetInfoString": MARKER})
+    # Finder starts apps with a bare PATH, where no agent CLI is found: keep the installing shell's.
+    return [(contents / "Info.plist", plist, 0o644),
+            (contents / "MacOS" / "donezo", _command(os.environ.get("PATH", "")), 0o755),
+            (contents / "Resources" / "donezo.icns", b"icns" + (8 + len(chunks)).to_bytes(4, "big") + chunks,
+             0o644),
+            (Path.home() / ".local" / "bin" / "donezo", _command(), 0o755)]
+
+
+def _windows_files():
+    lnk = Path(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", "Donezo.lnk")
+    ico = so.DB_DIR / "donezo.ico"
+    png = ICON.read_bytes()
+    # ICO: header, one 256 px entry (size byte 0) holding the PNG as it is. The marker trails it.
+    head = (b"\0\0\1\0\1\0" + b"\0\0\0\0\1\0\x20\0" + len(png).to_bytes(4, "little")
+            + (22).to_bytes(4, "little"))
+    python = PYTHON.replace("%", "%%")
+    script = SELF[1].replace("%", "%%")
+    cmd = f'@echo off\r\nrem {MARKER}\r\nchcp 65001 >nul\r\n"{python}" "{script}" %*\r\n'
+    # WindowsApps is on every user's PATH already, so neither PATH nor the registry is edited.
+    return [(ico, head + png + MARKER.encode(), 0o644),
+            (Path(os.environ["LOCALAPPDATA"], "Microsoft", "WindowsApps", "donezo.cmd"), cmd.encode(), 0o644),
+            (lnk, None, 0o644)]     # None: made by PowerShell, see _make_lnk
+
+
+def _make_lnk(lnk, ico):
+    pythonw = Path(sys.executable).with_name("pythonw.exe")     # no console window
+    script = ("$ErrorActionPreference='Stop';"
+              "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:DZ_LNK);"
+              "$s.TargetPath=$env:DZ_TARGET;$s.Arguments=$env:DZ_ARGS;$s.WorkingDirectory=$env:DZ_DIR;"
+              "$s.IconLocation=$env:DZ_ICON;$s.Description=$env:DZ_TEXT;$s.Save()")
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], check=True,
+                   env={**os.environ, "DZ_LNK": str(lnk), "DZ_ARGS": f'"{SELF[1]}"',
+                        "DZ_TARGET": str(pythonw if pythonw.exists() else sys.executable),
+                        "DZ_DIR": str(Path(SELF[1]).parent), "DZ_ICON": f"{ico},0",
+                        "DZ_TEXT": f"Donezo ({MARKER})"})
+
+
+def shortcut(install, platform=sys.platform):
+    """--install-shortcut / --remove-shortcut, for the current user only. Returns the exit code."""
+    if platform == "win32":
+        files, where = _windows_files(), "Open Donezo from the Start menu, or type `donezo` in a new terminal."
+    elif platform == "darwin":
+        files, where = _mac_files(), "Open Donezo from Spotlight or Launchpad, or type `donezo` in a terminal."
+    else:
+        files, where = _linux_files(), "Search for Donezo in your app menu, or type `donezo` in a terminal."
+    # An app bundle somebody else made is left whole, not filled in.
+    app_bundle = Path.home() / "Applications" / "Donezo.app"
+    plist = app_bundle / "Contents" / "Info.plist"
+    foreign = platform == "darwin" and app_bundle.exists() and not (plist.is_file() and _replaceable(plist))
+    code = 0
+    for path, data, mode in files:
+        if foreign and app_bundle in path.parents:
+            ok = False
+        elif install:
+            ok = _replaceable(path)
+        elif not path.exists() and not path.is_symlink():
+            continue
+        else:       # remove takes only what carries the marker
+            ok = not path.is_symlink() and path.is_file() and _marked(path.read_bytes())
+        if not ok:
+            print(f"Left alone, Donezo did not create it: {path}")
+            code = 1
+        elif install:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if data is None:
+                _make_lnk(path, files[0][0])
+            else:
+                path.write_bytes(data)
+                path.chmod(mode)
+            print(f"Created {path}")
+        else:
+            path.unlink()
+            print(f"Removed {path}")
+    if platform == "darwin" and not install and not foreign:
+        for folder in (app_bundle / "Contents" / "MacOS", app_bundle / "Contents" / "Resources",
+                       app_bundle / "Contents", app_bundle):
+            try:
+                folder.rmdir()      # only when empty
+            except OSError:
+                pass
+    if platform.startswith("linux") and shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", str(files[0][0].parent)], capture_output=True)
+    if install:
+        print(where)
+        local = str(Path.home() / ".local" / "bin")
+        if platform != "win32" and local not in os.environ.get("PATH", "").split(os.pathsep):
+            print(f"{local} is not on your PATH: add it to use the `donezo` command.")
+    return code
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--probe"]:
         probe()
+    elif sys.argv[1:] in (["--install-shortcut"], ["--remove-shortcut"]):
+        sys.exit(shortcut(sys.argv[1] == "--install-shortcut"))
     elif sys.argv[1:]:      # `donezo_app.py serve` is the server itself
         so.main()
     else:

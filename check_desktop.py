@@ -12,6 +12,8 @@ import contextlib
 import io
 import json
 import os
+import plistlib
+import shlex
 import shutil
 import socket
 import subprocess
@@ -36,7 +38,8 @@ tmp = tempfile.mkdtemp()
 atexit.register(shutil.rmtree, tmp, ignore_errors=True)     # also after a failed check
 # Own HOME, DB, tmux socket and CLIs, set before the import below reads them (as check_shutdown.py).
 os.environ.update({
-    "HOME": tmp, "USERPROFILE": tmp, "ORCH_PORT": str(PORT), "ORCH_HOST": "127.0.0.1",
+    "HOME": tmp, "USERPROFILE": tmp, "XDG_DATA_HOME": os.path.join(tmp, "share"),
+    "APPDATA": os.path.join(tmp, "Roaming"), "LOCALAPPDATA": os.path.join(tmp, "Local"), "ORCH_PORT": str(PORT), "ORCH_HOST": "127.0.0.1",
     "ORCH_DB": "check_desktop", "ORCH_DRY_RUN": "1", "ORCH_WORKSPACES_ROOT": os.path.join(tmp, "ws"),
     "ORCH_CLAUDE_CONFIG": os.path.join(tmp, "claude.json"),
     "CLAUDE_BIN": os.path.join(tmp, "no-claude"), "ORCH_AGY_BIN": os.path.join(tmp, "no-agy"),
@@ -100,6 +103,115 @@ def by_hand():
         time.sleep(0.25)
     raise AssertionError("the hand-started server never came up")
 
+
+# ── Shortcuts (no server needed), all under the throwaway folder ──
+def tree():
+    """Files a shortcut command may have touched, with their bytes and modes."""
+    return {p: (p.read_bytes(), p.stat().st_mode) for top in ("share", "Applications", ".local", "Roaming", "Local")
+            for p in Path(tmp, top).rglob("*") if p.is_file() and p.name != "mimeinfo.cache"}
+
+
+def run(flag, script=HERE / "donezo_app.py"):
+    r = subprocess.run([sys.executable, str(script), flag], capture_output=True, text=True, timeout=120,
+                       encoding="utf-8", errors="replace")
+    assert not r.stderr, r.stderr
+    return r
+
+
+def quiet(*a):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = app.shortcut(*a)
+    return code, out.getvalue()
+
+
+for name in ("readme.md", "documentation/getting-started.html"):
+    text = (HERE / name).read_text(encoding="utf-8")
+    assert "--install-shortcut" in text and "--remove-shortcut" in text, name
+
+if os.name == "nt":
+    print("skip Linux and macOS shortcuts: POSIX only")
+    r = run("--install-shortcut")
+    assert r.returncode == 0, r
+    lnk = Path(tmp, "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Donezo.lnk")
+    read = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:DZ_LNK);$s.TargetPath;$s.Arguments"],
+        env={**os.environ, "DZ_LNK": str(lnk)}, capture_output=True, text=True, check=True).stdout.splitlines()
+    assert Path(read[0]).name.lower() in ("pythonw.exe", "python.exe") and Path(read[0]).exists(), read
+    assert read[1] == f'"{HERE / "donezo_app.py"}"', read
+    first = tree()
+    assert run("--install-shortcut").returncode == 0 and set(tree()) == set(first)
+    assert run("--remove-shortcut").returncode == 0 and tree() == {}, tree()
+    print("ok   Windows: Start Menu shortcut and donezo.cmd, made, read back and removed")
+else:
+    print("skip Windows shortcut: needs Windows")
+    # A checkout in a folder with a space, run by the real command line.
+    spaced = Path(tmp, "my checkout")
+    (spaced / "static" / "orchestrator").mkdir(parents=True)
+    for name in ("donezo_app.py", "session_orchestrator.py", "static/orchestrator/icon-256.png"):
+        shutil.copy(HERE / name, spaced / name)
+    for extra in HERE.glob("*.py"):     # session_orchestrator's own imports
+        if not (spaced / extra.name).exists():
+            shutil.copy(extra, spaced / extra.name)
+    entry = Path(tmp, "share", "applications", "donezo.desktop")
+    command = Path(tmp, ".local", "bin", "donezo")
+    keep = Path(tmp, ".local", "bin", "other")
+    keep.parent.mkdir(parents=True)
+    keep.write_text("mine")
+    before = tree()
+    if sys.platform.startswith("linux"):
+        r = run("--install-shortcut", spaced / "donezo_app.py")
+        assert r.returncode == 0 and str(entry) in r.stdout and str(command) in r.stdout, r
+        lines = dict(ln.split("=", 1) for ln in entry.read_text().splitlines() if "=" in ln)
+        assert (lines["Name"], lines["Terminal"], lines["StartupWMClass"]) == ("Donezo", "false", "donezo"), lines
+        assert lines["X-Donezo-Generated"] == "1" and Path(lines["Icon"]).is_file(), lines
+        script = str(spaced / "donezo_app.py")
+        assert shlex.split(lines["Exec"]) == [sys.executable, script], lines["Exec"]
+        assert os.access(command, os.X_OK) and shlex.split(command.read_text().splitlines()[-1]) \
+            == ["exec", sys.executable, script, "$@"], command.read_text()
+        if shutil.which("desktop-file-validate"):
+            subprocess.run(["desktop-file-validate", str(entry)], check=True)
+        first = tree()
+        assert run("--install-shortcut", spaced / "donezo_app.py").returncode == 0 and tree() == first
+        assert set(first) - set(before) == {entry, command}
+        r = run("--remove-shortcut")
+        assert r.returncode == 0 and tree() == before and str(entry) in r.stdout, (r, tree())
+        assert run("--remove-shortcut").returncode == 0
+
+    # Somebody else's files stay; the two hand-made ones are replaced.
+    for path in (entry, command):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\nExec=/usr/bin/other\n")
+    foreign = tree()
+    for install in (True, False):
+        code, said = quiet(install, "linux")
+        assert code == 1 and tree() == foreign and str(entry) in said and str(command) in said, said
+    command.write_text("#!/bin/sh\n# Opens the Donezo desktop window. Made by hand on 2026-12-29; safe to delete.\n")
+    entry.write_text(f"[Desktop Entry]\nName=Donezo\nExec={command}\n")
+    assert quiet(True, "linux")[0] == 0 and app.MARKER in entry.read_text() and app.MARKER in command.read_text()
+    assert quiet(False, "linux")[0] == 0 and tree() == before
+    print("ok   Linux shortcut: valid entry and command, idempotent, removed exactly, foreign files kept")
+
+    bundle = Path(tmp, "Applications", "Donezo.app", "Contents")
+    assert quiet(True, "darwin")[0] == 0
+    plist = plistlib.loads((bundle / "Info.plist").read_bytes())
+    assert plist["CFBundleName"] == "Donezo" and plist["CFBundleIdentifier"], plist
+    exe = bundle / "MacOS" / plist["CFBundleExecutable"]
+    assert os.access(exe, os.X_OK) and shlex.join(app.SELF) in exe.read_text(), exe.read_text()
+    subprocess.run(["sh", "-n", str(exe)], check=True)
+    icns = (bundle / "Resources" / plist["CFBundleIconFile"]).read_bytes()
+    assert icns[:4] == b"icns" and int.from_bytes(icns[4:8], "big") == len(icns)
+    first = tree()
+    assert quiet(True, "darwin")[0] == 0 and tree() == first
+    assert quiet(False, "darwin")[0] == 0 and tree() == before and not bundle.parent.exists()
+    (bundle).mkdir(parents=True)
+    (bundle / "Info.plist").write_text("theirs")
+    foreign = tree()
+    assert quiet(True, "darwin")[0] == 1 and set(tree()) - set(foreign) == {command}
+    assert quiet(False, "darwin")[0] == 1 and tree() == foreign
+    shutil.rmtree(bundle.parent)
+    print("ok   macOS shortcut: bundle with plist and launcher, removed exactly, a foreign app is kept")
 
 # ── Decisions, without any server ──
 yes, no = (lambda q: True), (lambda q: False)
@@ -295,6 +407,7 @@ raise SystemExit(a.main(show=show))
         said = []
         assert app.main(show=lambda *a: said.append("window"), error=said.append) == 1
     assert len(said) == 1 and "used by another program" in said[0] and str(HOME / "server.log") in said[0], said
+    assert said[0] in (HOME / "launcher.log").read_text(encoding="utf-8"), "lost without a terminal"
     print("ok   a server that cannot start: the reason and the log path are shown")
 
     # An agent CLI outlives a server that is only told to stop: stop_server ends it too.
