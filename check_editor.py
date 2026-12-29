@@ -738,6 +738,39 @@ async def main():
     os.environ.pop("ORCH_NVIM_BIN", None)
 
 
+def pair_reset_case():
+    """Enter in the editor is editing a file, not handing the agent work: the pair count stays.
+    The same bytes typed in the agent's own terminal still reset it."""
+    from starlette.testclient import TestClient
+    cli = _FAKE_BIN / "claude"
+    cli.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+    cli.chmod(0o755)
+    real_bin, so.CLAUDE_BIN = so.CLAUDE_BIN, str(cli)
+    os.environ["ORCH_NVIM_BIN"] = FAKE_NVIM
+    for sid, name in (("pair-a", "pa"), ("pair-b", "pb")):
+        so.register_session(sid, name, cwd=str(tmp))
+    for frm, to in (("pa", "pair-b"), ("pb", "pair-a")):
+        so.enqueue_signal(to, "turn", from_session=frm)
+    c = TestClient(so.build_app(), base_url="http://127.0.0.1")
+
+    def typed(kind):
+        with c.websocket_connect(f"ws://127.0.0.1/ws/{kind}?session=pair-a") as ws:
+            ws.send_json({"t": "i", "d": "ihello\r"})
+        return next(x["pairs"] for x in c.get("/api/sessions?workspace_id=default").json() if x["id"] == "pair-a")
+
+    try:
+        before = next(x["pairs"] for x in c.get("/api/sessions?workspace_id=default").json() if x["id"] == "pair-a")
+        after = typed("editor")
+        check("Enter in the editor card leaves the pair count alone",
+              [p["n"] for p in before] == [2] and after == before, f"{before} -> {after}")
+        after = typed("terminal")
+        check("Enter in the agent's terminal still resets it", not after, str(after))
+    finally:
+        so.CLAUDE_BIN = real_bin
+        c.post("/api/editor/close", json={"session": "pair-a"})
+        os.environ.pop("ORCH_NVIM_BIN", None)
+
+
 async def main_download():
     """Lần mở đầu tiên: API trả về ngay, card nói đang tải, rồi tự mở; hỏng thì card nói vì sao."""
     app = so.build_app()
@@ -1183,6 +1216,8 @@ async def main_live():
 
 try:
     asyncio.run(main())
+    if os.name == "posix":
+        pair_reset_case()
     if os.name == "posix":
         asyncio.run(main_download())
     if LIVE:

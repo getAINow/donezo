@@ -6461,7 +6461,8 @@ def build_app():
                     # đánh dấu ở đây thì bộ đếm của chúng không bao giờ về 0.
                     # Chỉ khi NGƯỜI bấm Enter (is_user_typing): byte xterm tự đáp truy vấn TUI
                     # không được reset trần ping-pong.
-                    if is_user_typing(msg.get("d")):
+                    # Editor (nvim) cũng đi qua đây nhưng Enter ở đó là sửa file, không phải giao việc.
+                    if kind == "terminal" and is_user_typing(msg.get("d")):
                         note_human_touch(s.get("name"), s.get("workspace_id"))
                     if w:
                         note_terminal_input(w, msg.get("d"))
