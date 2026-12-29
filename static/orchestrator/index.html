@@ -605,6 +605,11 @@
   .pane-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 20px;
     min-height: 58px; flex: none; background: var(--bg); border-bottom: 1px solid var(--border); }
   .pane-bar[hidden] { display: none; }
+  /* Equal side columns keep the tabs centred; when space runs out the right group wraps inside its column. */
+  #hdr-ws:not([hidden]) { display: grid; grid-template-columns: minmax(96px, 1fr) auto minmax(min-content, 1fr); }
+  #hdr-ws .pb-title { max-width: none; }
+  .pb-right { justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 16px;
+    white-space: nowrap; }
   .pb-title { display: flex; flex-direction: column; min-width: 0; max-width: 40%; }
   #ws-detail-title { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ws-detail-title b { font-weight: 650; }
@@ -1677,9 +1682,10 @@
         <button id="tab-btn-history" class="tab" role="tab" onclick="switchTab('history')"
           title="Signal queue and run history">Activity</button>
       </div>
-      <div class="spacer"></div>
-      <span id="plan-usage" class="pill plan" hidden></span>
-      <span id="ws-banner-actions"></span>
+      <div class="pb-right">
+        <span id="plan-usage" class="pill plan" hidden></span>
+        <span id="ws-banner-actions"></span>
+      </div>
     </div>
 
     <!-- Việc đang chờ người dùng: signal cần duyệt + agent bị "needs you". Ẩn khi rỗng (renderAttn). -->
