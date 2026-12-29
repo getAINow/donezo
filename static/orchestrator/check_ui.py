@@ -1019,18 +1019,20 @@ if "notify" in pane or "notifySync();" not in shell or "if (PANE || !SUBS[view])
 check("desktop notifications: final outcomes only, shell only, permission from the switch", gaps,
       "one notification per outcome, asked for by a click")
 
-# 23 · Skill library (Librarian page): read-only, and agent-written text is escaped. Mất một mảnh là
-# skill rỗng không có trạng thái trống, hoặc một thẻ <img> trong thân skill chạy trong dashboard.
+# 23 · Skill library (Librarian page): read-only, and agent-written text is escaped. A lost piece = a control that
+# changes a skill without the librarian, or an <img> in a skill body that runs in the dashboard.
 gaps = set()
-for need in ('id="skill-list"', 'id="skill-empty"', "Skill library", "ask the librarian in its terminal",
-             "No skills yet. Ask the librarian to survey your agents.",
-             ".skill-row:focus-visible"):
+for need in ('id="skill-list"', 'id="skill-empty"', "Skill library", "No skills yet", '<details id="skill-gone"'):
     if need not in HTML:
         gaps.add(f"index.html needs {need}")
 lib = JS[JS.index("let SKILLS = "):JS.index('window.addEventListener("resize", () => {\n  if (!kg')]
-if re.search(r'api\([^)]*,\s*"(POST|PUT|DELETE|PATCH)"|method:|<button[^>]*onclick|<a |<input|<textarea|<form', lib):
+if re.search(r'api\([^)]*,\s*"(POST|PUT|DELETE|PATCH)"|method:|<button[^>]*onclick|<a |<input|<textarea|<select|<form', lib):
     gaps.add("the library view must only GET and draw no action, link or field")
+if [b for b in re.findall(r"<button[^>]*", lib) if "data-ver=" not in b and "data-skill=" not in b]:
+    gaps.add("the only buttons the library draws open a skill or switch its version")
 page = HTML[HTML.index('id="librarian-view"'):HTML.index('<div id="ws-detail-view"')]
+if re.findall(r'onclick="(\w+)', page) != ["lbrCreate", "lbrReconnect"] or len(re.findall(r"<button|<a |<input|<select|<textarea", page)) != 2:
+    gaps.add("the page holds two controls of its own: Create the librarian and Reload the terminal")
 know = HTML[HTML.index('<div id="tab-knowledge"'):HTML.index('<div id="tab-history"')]
 if 'id="skill-list"' not in page or "skill-" in know.replace("skill-ptr", ""):
     gaps.add("the skill list lives on the Librarian page, not in the Knowledge tab")
@@ -1039,13 +1041,74 @@ if "Skills shared across workspaces are on the" not in know or "lbrOpen()" not i
 enter = JS[JS.index("const PAGE_ENTER = {"):JS.index("const PAGE_LEAVE = {")]
 if 'ev.type === "library") return skillLoad()' not in JS or "skillLoad()" not in enter[enter.index("librarian:"):]:
     gaps.add("the library must load with the Librarian page and on the SSE library event")
-for field in ("d.text", "x)", "src.rationale", "u.agent", "u.reason", "k.when_to_use", "k.name"):
-    if not re.search(r"esc\([^`]*" + re.escape(field), lib):
-        gaps.add(f"{field} must go through esc()")
-if "innerHTML" in lib and lib.count("innerHTML") != 1 or "marked" in lib or "DOMPurify" in lib:
+if "marked" in lib or "DOMPurify" in lib:
     gaps.add("skill text is shown as escaped plain text, never rendered as markdown/HTML")
-check("skill library: read-only, loaded with the Librarian page and on the library event, text escaped", gaps,
-      "a skill body with markup runs in the dashboard, or the view gains a button that changes the library")
+check("skill library: read-only, loaded with the Librarian page and on the library event", gaps,
+      "the view gains a control that changes the library, or never loads")
+
+# 23b · What a skill row, the drawer and the Removed line say: the real drawing functions on invented data.
+gaps = set()
+js = r"""process.env.TZ = "UTC"; const els = {}, painted = {}, $ = (id) => els[id] ||= { innerHTML: "", hidden: false, contains: () => false, classList: { add() {}, remove() {} }, focus() {}, addEventListener() {} };
+const document = { querySelector: () => null, activeElement: null }, homePaint = (id, html) => { painted[id] = html; }, esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const ago = () => "9d", lbrErr = String; let drSeq = 0, drHtml = "", answer; const api = async () => answer, closeDrawer = () => {};
+""" + lib + r"""
+const X = "<img src=x>", u = (o) => ({ agent: "ann" + X, version: 2, action: "take", reason: "", ts: "2026-01-05T10:11:12", ...o });
+const k = (o) => ({ name: "small-step", version: 3, when_to_use: "When you change code" + X, saved_at: "2026-01-02T03:04:05Z", saved_by: "librarian (workspace _library)", uses: [], ...o });
+const text = (v) => `---\nname: small-step\ndescription: "When \\"it\\" breaks${X}"\n---\n\nBody of ${v}${X}\n---\nlast line\n`;
+const reply = (v) => ({ text: text(v), versions: [1, 2], current: 3, source: { version: v, saved_at: "2026-01-02T03:04:05Z", saved_by: "", sources: ["decision 4" + X], rationale: "Why" + X } });
+(async () => {
+  const used = k({ uses: [u(), u({ agent: "bob" }), u({ agent: "cy", action: "decline", reason: "No need" + X })] });
+  SKILLS = [used]; skillRender([{ name: "old-one", removed_at: "2026-01-03T00:00:00Z" }]);
+  const out = { card: skillCard(used), free: skillCard(k()), other: skillCard(k({ saved_by: "archivist (workspace ws_1a2b)" })), gone: [els["skill-gone"].hidden, els["skill-gone-n"].textContent, painted["skill-gone-list"]] };
+  skillRender([]); out.none = els["skill-gone"].hidden;
+  skillOpen = "small-step"; answer = reply(1); await skillFetch(1); out.old = [els["dr-badge"].innerHTML, els["dr-body"].innerHTML];
+  answer = reply(3); await skillFetch(0); out.now = [els["dr-badge"].innerHTML, els["dr-body"].innerHTML];
+  console.log(JSON.stringify(out));
+})();"""
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20, env={**os.environ})
+    if r.returncode or not r.stdout:
+        gaps.add("the library does not draw on sample data: " + next((x for x in r.stderr.splitlines() if "Error" in x), "?"))
+    else:
+        o = json.loads(r.stdout)
+        plain = lambda h: re.sub(r"\s+", " ", re.sub(r"<[^>]*>", "", h)).replace("&quot;", '"').strip()
+        if "<img" in r.stdout:
+            gaps.add("agent-written text reaches the page unescaped")
+        if not o["card"].startswith("<button") or 'title="2026-01-02 03:04"' not in o["card"] or "small-step v3 9d" not in plain(o["card"]):
+            gaps.add("a row is a button with the name, version and relative time, the full date in the tooltip")
+        if "librarian" in o["card"] or "by archivist" not in plain(o["other"]) or "workspace" in o["other"]:
+            gaps.add("who saved a skill shows only when it was not the librarian, and without the workspace id")
+        if "Used by 2" not in plain(o["card"]) or "Not used yet" not in plain(o["free"]):
+            gaps.add("a row says how many agents took the skill (a decline is not a use)")
+        old, now = plain(o["old"][1]), plain(o["now"][1])
+        if any(re.search(r"^(name|description): ", x, re.M) for x in (o["old"][1], o["now"][1])) or 'When "it" breaks' not in now or "Body of 3" not in now or "last line" not in now:
+            gaps.add("the drawer shows the text without its file header, and nothing else is cut")
+        if not all(x in now for x in ("decision 4", "Why", "ann", "bob", "No need", "9d ago")):
+            gaps.add("the drawer keeps Sources, Rationale, Taken by and Declined by, with relative dates")
+        if "Version 1 of 3, not the current one" not in o["old"][0] or 'data-ver="0">Back to current' not in o["old"][0] or o["now"][0]:
+            gaps.add("only an earlier version says it is not the current one and offers Back to current")
+        if [re.findall(r'aria-pressed="true" data-ver="(\d)"', x[1]) for x in (o["old"], o["now"])] != [["1"], ["3"]]:
+            gaps.add("the version on show must be marked, and only that one")
+        if o["gone"][:2] != [False, "Removed (1)"] or "old-one" not in o["gone"][2] or 'title="2026-01-03 00:00"' not in o["gone"][2] or "<button" in o["gone"][2] or o["none"] is not True:
+            gaps.add("Removed (n) lists names and dates with no button, and hides when nothing is removed")
+except FileNotFoundError:
+    pass   # no node: the structural checks still run
+if '"Escape" && skillOpen) closeDrawer()' not in JS or "skillRow(sk)?.focus()" not in js_fn("closeDrawer") or "skillOpen) closeDrawer()" not in JS[JS.index("const PAGE_LEAVE = {"):JS.index("function pageLeave(")]:
+    gaps.add("the drawer closes on Escape and when the page is left, and focus returns to the row")
+if ".skill-row::after" not in HTML:
+    gaps.add("a row needs the arrow that says it opens")
+check("skill rows, the details drawer and the Removed line say what they should", gaps, "skillCard, skillBody, skillFetch, skillRender")
+
+# 23c · The page fills the window: the list scrolls inside itself, the terminal never leaves the view.
+gaps = set()
+if not re.search(r"#librarian-view \.page-wrap \{[^}]*height: 100%", HTML) or not re.search(r"\.lbr-cols \{[^}]*min-height: 0", HTML) \
+        or not re.search(r"\.skill-list \{[^}]*overflow-y: auto", HTML):
+    gaps.add("the page must fit the window and only the list scroll")
+if page.count("<p") != 2 or 'id="lbr-sum"' not in page or '$("lbr-sum").hidden = !r.exists' not in JS:
+    gaps.add("one explanation, shown only when there is a librarian to talk to (the other <p> is inside Removed)")
+if ".drawer, #librarian-view, #tab-board" not in HTML:
+    gaps.add("motion on this page stops under prefers-reduced-motion")
+check("the Librarian page fits the window and explains itself once", gaps, ".lbr-cols, .skill-list, #lbr-sum")
 
 # 24 · Librarian: a page in the sidebar and the palette, its terminal mounted in the shell (it is in no
 # workspace a pane could open), and the dialog asked only by the top window. In a pane it would show
@@ -1053,7 +1116,7 @@ check("skill library: read-only, loaded with the Librarian page and on the libra
 gaps = set()
 for need in ('id="lbr-btn" class="sb-item" data-view="librarian"', 'id="librarian-view" class="page"',
              'id="lbr-term" class="term-slot"', "Create the librarian", "Create your librarian?",
-             "Don't show this again", "The librarian learns how your agents work, across all your workspaces",
+             "Don't show this again", "The librarian turns what your agents learned into skills",
              "It changes nothing without asking you."):
     if need not in HTML:
         gaps.add(f"index.html needs {need}")

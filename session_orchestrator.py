@@ -6540,7 +6540,8 @@ def build_app():
             return JSONResponse({**res, "versions": versions})
         uses = library_uses()
         return JSONResponse({"skills": [{**sk, "uses": uses.get(sk["name"], [])}
-                                        for sk in library.list_skills(DB_DIR / "library")]})
+                                        for sk in library.list_skills(DB_DIR / "library")],
+                             "removed": library.list_removed(DB_DIR / "library")})
 
     # ── MCP servers (xem khối MCP_* ở đầu file) ──────────────────────────────
     async def _body(request):

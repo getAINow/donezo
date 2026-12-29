@@ -940,7 +940,7 @@ const PAGE_ENTER = {
 const PAGE_LEAVE = {
   performance: () => clearTimeout(perfT),
   connections: () => { $("mcp-token").value = ""; },
-  librarian: () => { lbrES?.close(); lbrES = null; clearTimeout(lbrT); },
+  librarian: () => { lbrES?.close(); lbrES = null; clearTimeout(lbrT); if (skillOpen) closeDrawer(); },
 };
 function pageLeave() {
   if (!VIEW) return;
@@ -971,11 +971,17 @@ window.openPage = openPage;
 // terminal component (cvTerms/startTerm) mounted straight into this page under the key "lib".
 let lbrES = null, lbrT = 0;   // live updates while the page is shown; debounce of the status reload
 async function lbrLoad() {
-  const r = await api("/api/librarian");
+  const lib = "?workspace_id=_library";
+  const [r, sessions, signals] = await Promise.all([api("/api/librarian"), api("/api/sessions" + lib), api("/api/signals" + lib)]);
   $("lbr-empty").hidden = r.exists;
+  $("lbr-sum").hidden = !r.exists;
   $("lbr-main").hidden = !r.exists;
   if (!r.exists) return;
-  $("lbr-status").innerHTML = badge(esc(r.session.status), r.session.status === "running" ? "b-blue" : "b-gray");
+  // The same signs as the agent's card: dot, "needs you", messages waiting; plus the dot's meaning in words.
+  const s = sessions.find((x) => x.id === r.session.id) || r.session;
+  $("lbr-dot").className = "status-dot dot-" + esc(s.status);
+  $("lbr-status").innerHTML = `<span class="ws-st${s.status === "running" ? " run" : ""}">${esc(s.status)}</span>${
+    needsYou(signals.items).has(s.id) ? NEEDS_BADGE : ""}${queueBadge(s)}`;
   if (cvTerms.lib && cvTerms.lib.sid !== r.session.id) destroyTerm("lib");
   if (cvTerms.lib) return;
   const t = cvTerms.lib = { sid: r.session.id, key: "lib", started: false, term: null, fit: null, ws: null,
@@ -1864,10 +1870,10 @@ function agentCard(s, needsYou) {
     const head = `<div class="node-head">
       <span class="status-dot dot-${esc(s.status)}"></span>
       <b title="${esc(s.name)} — double-click to rename">${esc(s.name)}</b>
-      ${needsYou ? `<span class="needs-badge">needs you</span>` : ""}
+      ${needsYou ? NEEDS_BADGE : ""}
       ${crewBadge(s) || (s.subtasks?.total ? `<span class="role-badge" title="Delegates work to sub-agents">director</span>` : "")}
       ${meterHtml(s)}
-      ${s.term_queue ? `<span class="needs-badge" title="Signals wait for the open terminal to finish its turn, then are typed in one at a time">${s.term_queue} message${s.term_queue > 1 ? "s" : ""} waiting</span>` : ""}
+      ${queueBadge(s)}
       <span class="spacer"></span>
       ${adopt}
       ${sidSel}
@@ -1887,6 +1893,10 @@ function agentCard(s, needsYou) {
     </div>`;
   }
 }
+
+// What the terminal header says about its agent, shared with the Librarian page.
+const NEEDS_BADGE = `<span class="needs-badge">needs you</span>`;
+const queueBadge = (s) => s.term_queue ? `<span class="needs-badge" title="Signals wait for the open terminal to finish its turn, then are typed in one at a time">${s.term_queue} message${s.term_queue > 1 ? "s" : ""} waiting</span>` : "";
 
 // Nút quick trên card: các thao tác hay dùng nhất, xếp dọc ở cột trái của card.
 // Phần còn lại (model, effort, context, xoá…) ở inspector — nhồi hết vào card thì
@@ -2836,6 +2846,7 @@ window.mcpOpen = mcpOpen;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("na-modal").hidden) newAgentClose();
   if (e.key === "Escape" && (drSt || teamVisible())) closeDrawer();
+  if (e.key === "Escape" && skillOpen) closeDrawer();
   if (e.key === "Escape" && !$("sg-modal").hidden) sigClose();
   if (e.key === "Escape" && !$("bd-modal").hidden) boardClose();
   if (e.key === "Escape" && !$("sh-modal").hidden) shareClose();
@@ -3324,8 +3335,8 @@ window.openRun = openRun;
 function closeDrawer() {
   openRunId = null;
   drSeq++;
-  const st = drSt;
-  drSt = null; drShow = false;
+  const st = drSt, sk = skillOpen;
+  drSt = null; drShow = false; skillOpen = "";
   $("dr-back").hidden = true;
   $("dr-body").innerHTML = "";   // run dài có thể để lại hàng nghìn dòng, mở lần sau dựng lại
   $("drawer").classList.remove("open");
@@ -3337,6 +3348,7 @@ function closeDrawer() {
   // Card có thể đã được dựng lại trong lúc drawer mở: tìm nút Details theo id của việc.
   const b = st && document.querySelector(`${drSc === "i" ? "#insp-team-list" : "#team-board"} [data-st="${CSS.escape(st.id)}"] .st-details`);
   if (b) b.focus();
+  if (sk) skillRow(sk)?.focus();
 }
 window.closeDrawer = closeDrawer;
 
@@ -3529,70 +3541,97 @@ for (const t of ["pointerup", "pointercancel"]) $("kg-svg").addEventListener(t, 
   if (kg && kg.drag && kg.drag.id === e.pointerId) kg.drag = null;
 });
 // ── Skill library: read-only. Every change happens by chatting with the librarian. ──
-let SKILLS = [], skillOpen = null, skillShow = 0, skillDetail = {};   // open skill, version on show, text by "name@version"
-async function skillLoad() {
-  SKILLS = (await api("/api/library")).skills;
-  if (skillOpen && !SKILLS.some((k) => k.name === skillOpen)) skillOpen = null;
-  skillDetail = {};
-  skillRender();
-  if (skillOpen) skillFetch(skillOpen, skillShow);
+let SKILLS = [], skillOpen = "", skillShow = 0;   // skill in the drawer; its version on show, 0 = the current one
+const skillRow = (name) => document.querySelector(`.skill-row[data-skill="${CSS.escape(name)}"]`);
+// library dates are UTC ("...Z"), the uses table stores local time: both read as local here.
+const skillDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace("T", " "); };
+const skillWhen = (iso, tail = "") => { const date = skillDate(iso), a = ago(iso);
+  return date && `<span class="skill-meta" title="${date}">${a === "now" ? "just now" : a + tail}</span>`; };
+// "name (workspace id)" → the name, and nothing for the librarian itself.
+const skillBy = (by) => { const n = (by || "").replace(/ \(workspace [^)]*\)$/, ""); return n === "librarian" ? "" : n; };
+
+function skillCard(k) {
+  const by = skillBy(k.saved_by), used = k.uses.filter((u) => u.action === "take").length;
+  return `<button type="button" class="st-card skill-row" data-skill="${esc(k.name)}" aria-controls="drawer"><span>
+    <span class="skill-top"><b title="${esc(k.name)}">${esc(k.name)}</b> <span class="skill-meta">v${esc(k.version)}</span> ${skillWhen(k.saved_at)}
+      ${by ? `<span class="skill-meta skill-by">by ${esc(by)}</span>` : ""} <span class="skill-meta skill-n">${used ? `Used by ${used}` : "Not used yet"}</span></span>
+    <span>${esc(k.when_to_use)}</span></span></button>`;
 }
-async function skillFetch(name, version) {
-  const key = name + "@" + version;
-  if (!skillDetail[key]) skillDetail[key] = await api("/api/library?" + new URLSearchParams({ name, version })).catch(() => null);
-  if (skillOpen === name && skillShow === version) skillRender();
+
+// SKILL.md → its when-to-use line and the text below the file header.
+function skillText(text) {
+  const [head, body] = (/^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text) || ["", "", text]).slice(1);
+  let when = (/^description: (.*)$/m.exec(head) || ["", ""])[1];
+  try { when = JSON.parse(when); } catch { /* not quoted */ }
+  return { when, body: body.trim() };
 }
-function skillToggle(name, version = 0, keep = false) {
-  skillOpen = keep || skillOpen !== name ? name : null;
-  skillShow = version;
-  skillRender();
-  if (skillOpen) skillFetch(skillOpen, skillShow);
-  const row = document.querySelector(`.skill-row[data-skill="${CSS.escape(name)}"]`);
-  if (row) row.focus();
+
+function skillBody(k, d) {
+  const src = d.source || {}, t = skillText(d.text), by = skillBy(src.saved_by);
+  const vers = d.versions.length ? [...d.versions, d.current].map((v) =>
+    `<button type="button" class="tab${v === src.version ? " active" : ""}" aria-pressed="${v === src.version}" data-ver="${esc(v)}">v${esc(v)}</button>`).join("") : "";
+  const sec = (h, html) => html && `<section class="dr-sec"><h4>${h}</h4>${html}</section>`;
+  const uses = (action) => { const li = k.uses.filter((u) => u.action === action).map((u) =>
+    `<li>${esc(u.agent)} · v${esc(u.version)} · ${skillWhen(u.ts, " ago")}${u.reason ? ` · ${esc(u.reason)}` : ""}</li>`).join("");
+    return li ? `<ul>${li}</ul>` : `<p class="skill-meta">Nobody yet</p>`; };
+  return `<dl class="dr-facts"><dt>Saved</dt><dd>${skillWhen(src.saved_at, " ago")}${by ? ` by ${esc(by)}` : ""}</dd>
+      ${vers && `<dt>Versions</dt><dd><div class="tabs skill-vers" role="group" aria-label="Versions">${vers}</div></dd>`}</dl>`
+    + sec("When to use", `<p>${esc(t.when)}</p>`) + sec("What it says", `<pre>${esc(t.body)}</pre>`)
+    + sec("Sources", `<ul>${(src.sources || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)
+    + sec("Rationale", src.rationale ? `<p>${esc(src.rationale)}</p>` : "")
+    + sec("Taken by", uses("take")) + sec("Declined by", uses("decline"));
 }
-// library saved_at is UTC ("...Z"); the uses table stores local time, so show both as local.
-const skillDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : shortDateTime(new Date(d - d.getTimezoneOffset() * 60000).toISOString()); };
-const skillUses = (k, action) => k.uses.filter((u) => u.action === action).map((u) =>
-  `<li>${esc(u.agent)} · v${esc(u.version)} · ${esc(shortDateTime(u.ts))}${u.reason ? ` · ${esc(u.reason)}` : ""}</li>`).join("");
-function skillBody(k) {
-  const d = skillDetail[k.name + "@" + skillShow];
-  if (!d) return `<div class="skill-meta">Loading…</div>`;
-  const src = d.source || {}, taken = skillUses(k, "take"), declined = skillUses(k, "decline");
-  const earlier = (d.versions || []).map((v) =>
-    `<button type="button" class="secondary" data-ver="${esc(v)}">v${esc(v)}</button>`).join(" ");
-  return `<div class="skill-body">
-    <pre>${esc(d.text)}</pre>
-    <div><b>Sources</b><ul>${(src.sources || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
-    ${src.rationale ? `<div><b>Rationale</b><div>${esc(src.rationale)}</div></div>` : ""}
-    <div><b>Taken by</b>${taken ? `<ul>${taken}</ul>` : ` <span class="skill-meta">nobody yet</span>`}</div>
-    <div><b>Declined by</b>${declined ? `<ul>${declined}</ul>` : ` <span class="skill-meta">nobody yet</span>`}</div>
-    ${earlier ? `<div class="skill-vers">Earlier versions: ${earlier}${skillShow ? ` <button type="button" class="secondary" data-ver="0">Back to current</button>` : ""}</div>` : ""}
-  </div>`;
-}
-function skillRender() {
+
+function skillRender(removed) {
+  const box = $("skill-list"), had = box.contains(document.activeElement) && document.activeElement.dataset.skill;
   $("skill-empty").hidden = SKILLS.length > 0;
-  const had = document.activeElement?.closest?.(".skill-row")?.dataset.skill;   // keep keyboard focus across the redraw
-  $("skill-list").innerHTML = SKILLS.map((k) => {
-    const open = skillOpen === k.name;
-    return `<div class="st-card skill-row" tabindex="0" role="button" aria-expanded="${open}" data-skill="${esc(k.name)}">
-      <div class="skill-top"><b>${esc(k.name)}</b><span class="skill-meta">v${esc(k.version)}</span>
-        <span class="skill-meta">${esc(skillDate(k.saved_at))}</span><span class="skill-meta">${esc(k.saved_by || "")}</span></div>
-      <div>${esc(k.when_to_use)}</div>${open ? skillBody(k) : ""}</div>`;
-  }).join("");
-  if (had) document.querySelector(`.skill-row[data-skill="${CSS.escape(had)}"]`)?.focus();
+  $("skill-n").textContent = SKILLS.length || "";
+  homePaint("skill-list", SKILLS.map(skillCard).join(""));
+  if (had) skillRow(had)?.focus();   // keep keyboard focus across the redraw
+  $("skill-gone").hidden = !removed.length;
+  $("skill-gone-n").textContent = `Removed (${removed.length})`;
+  homePaint("skill-gone-list", removed.map((k) => `<li><b>${esc(k.name)}</b> ${skillWhen(k.removed_at, " ago")}</li>`).join(""));
+}
+
+async function skillLoad() {
+  const r = await api("/api/library");
+  SKILLS = r.skills;
+  skillRender(r.removed);
+  if (skillOpen) await (SKILLS.some((k) => k.name === skillOpen) ? skillFetch(skillShow) : closeDrawer());
+}
+
+// The version on show stays until the next one has arrived.
+async function skillFetch(version) {
+  const my = ++drSeq, name = skillOpen;
+  const d = await api("/api/library?" + new URLSearchParams({ name, version })).catch((e) => ({ error: lbrErr(e) }));
+  if (my !== drSeq) return;
+  const old = !d.error && d.source.version !== d.current;
+  skillShow = old ? d.source.version : 0;
+  $("dr-badge").innerHTML = old ? `<span class="skill-old">Version ${esc(d.source.version)} of ${esc(d.current)}, not the current one</span>
+    <button type="button" class="secondary" data-ver="0">Back to current</button>` : "";
+  const html = d.error ? `<div class="empty">Could not read this skill: ${esc(d.error)}</div>` : skillBody(SKILLS.find((k) => k.name === name), d);
+  if (html !== drHtml) $("dr-body").innerHTML = drHtml = html;   // unchanged: keep the scroll position
+}
+
+function skillDetails(name) {
+  skillOpen = name; drHtml = "";
+  $("dr-title").textContent = name;
+  $("dr-badge").innerHTML = "";
+  $("dr-body").innerHTML = `<div class="empty">Loading…</div>`;
+  $("drawer").classList.add("open");
+  $("drawer-overlay").classList.add("open");
+  $("drawer").focus({ preventScroll: true });
+  skillFetch(0);
 }
 $("skill-list").addEventListener("click", (e) => {
   const row = e.target.closest(".skill-row");
-  if (!row) return;
-  const v = e.target.closest("[data-ver]");
-  if (v) return skillToggle(row.dataset.skill, +v.dataset.ver, true);
-  if (!e.target.closest(".skill-body")) skillToggle(row.dataset.skill);
+  if (row) skillDetails(row.dataset.skill);
 });
-$("skill-list").addEventListener("keydown", (e) => {
-  const row = e.target.closest(".skill-row");
-  if (!row || e.target !== row && !(e.key === "Escape")) return;
-  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); skillToggle(row.dataset.skill); }
-  else if (e.key === "Escape" && skillOpen) { skillOpen = null; skillRender(); row.focus(); }
+$("drawer").addEventListener("click", async (e) => {
+  const v = skillOpen && e.target.closest("[data-ver]");
+  if (!v) return;
+  await skillFetch(+v.dataset.ver);
+  $("dr-body").querySelector('[data-ver][aria-pressed="true"]')?.focus({ preventScroll: true });   // the pressed button was redrawn
 });
 
 window.addEventListener("resize", () => {

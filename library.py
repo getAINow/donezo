@@ -185,6 +185,17 @@ def _latest_removed(root, name):
     return max(found)[1] if found else None
 
 
+def list_removed(root):
+    """What restore() can bring back: the latest removal of every name that is not in the library now."""
+    pat = re.compile(r"(.+)-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z(?:-\d+)?")
+    out = {}
+    for d in (Path(root) / REMOVED).glob("*"):
+        m = pat.fullmatch(d.name)
+        if m and not (Path(root) / m[1] / "SKILL.md").is_file():
+            out[m[1]] = max(out.get(m[1], ""), "{}-{}-{}T{}:{}:{}Z".format(*m.groups()[1:]))
+    return [{"name": n, "removed_at": out[n]} for n in sorted(out)]
+
+
 def restore(root, name, version=0, saved_by=""):
     """A removed skill comes back (its latest removal). version N: that old version becomes the
     current one under a NEW version number, so nothing is overwritten."""

@@ -18,6 +18,7 @@ go wrong quietly:
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -188,11 +189,25 @@ async def case_c():
     check("c) remove takes it out of the list and keeps it under .removed",
           r.startswith("Removed") and "debug-loop" not in lst and len(gone) == 1
           and (gone[0] / "SKILL.md").exists() and (gone[0] / "versions" / "2").exists(), f"{r} {lst} {gone}")
+    before = tree()
+    async with client() as c:
+        rem = (await c.get("/api/library")).json()["removed"]
+    check("c) GET /api/library names the removed skill and when it was removed, and changes nothing",
+          [k["name"] for k in rem] == ["debug-loop"] and tree() == before
+          and re.sub(r"\D", "", rem[0]["removed_at"]) == re.sub(r"\D", "", gone[0].name.removeprefix("debug-loop-")[:16]), f"{rem} {gone}")
     r = await signal_mcp.library_restore(from_role="librarian", name="debug-loop")
     lst = await signal_mcp.library_list(from_role="librarian")
     check("c) restore brings the removed skill back with its versions",
           r.startswith("Restored") and '"debug-loop"' in lst and '"version": 3' in lst
           and (LIB / "debug-loop" / "versions" / "2").exists(), f"{r} {lst}")
+    # An older removal of a name that is back is not on offer; of two removals, restore brings back the latest.
+    for d in ("debug-loop-20200101T000000Z", "two-times-20200101T000000Z", "two-times-20210203T040506Z-2", "notes"):
+        (LIB / ".removed" / d).mkdir()
+    rem = library.list_removed(LIB)
+    for d in (LIB / ".removed").iterdir():
+        d.rmdir()
+    check("c) removed skills: the latest removal of each name, none that is in the library now",
+          rem == [{"name": "two-times", "removed_at": "2021-02-03T04:05:06Z"}] and library.list_removed(LIB / "nowhere") == [], str(rem))
 
 
 async def case_d():
