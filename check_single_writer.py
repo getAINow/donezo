@@ -134,7 +134,7 @@ def bye(*_):
 signal.signal(signal.SIGTERM, bye)
 signal.signal(signal.SIGHUP, bye)
 tty.setraw(0)
-log(who="term", ev="open")
+log(who="term", ev="open", size=list(os.get_terminal_size(0)))
 hook("SessionStart", source="resume")
 log(who="term", ev="ready")
 dec = codecs.getincrementaldecoder("utf-8")()
@@ -175,6 +175,11 @@ def dialog(kind):
 
 def submit(text):
     global hsid
+    m = re.search(r"say=([\w-]+)", text)           # output the windows showing this terminal must get
+    if m:
+        os.write(1, m.group(1).encode() + b"\r\n")
+    if "query" in text:                            # a TUI asking the terminal for the cursor position
+        os.write(1, b"\x1b[6n")
     if text == "/clear":                           # no UserPromptSubmit / Stop either
         log(who="term", ev="cleared")
         return
@@ -219,6 +224,9 @@ while True:
             raw, recording = raw[2:], not recording
             if not recording:
                 submit("spoken words")
+        elif re.match(r"\x1b\[[0-9;]*R", raw):        # a terminal's answer to that query
+            raw = raw[raw.index("R") + 1:]
+            log(who="term", ev="cpr")
         elif raw[0] == "\x1b" and len(raw) < 6:
             break                                  # an escape split across reads
         else:
@@ -270,14 +278,14 @@ CARDS = ["sw-one", "sw-two", "sw-three", "sw-five", "sw-six", "sw-seven", "sw-ag
          "sw-queued", "sw-fork", "sw-fork-x", "sw-fork-y", "sw-old", "sw-closed", "sw-closed-twice",
          "sw-closed-done", "sw-hold-1", "sw-hold-2", "sw-hold-3", "sw-slot-term", "sw-slot-none", "sw-slot-late",
          "sw-slot-agy", "sw-slot-cap",
-         "sw-digit", "sw-digit-ab", "sw-digit-y", "sw-digit-more"]
+         "sw-digit", "sw-digit-ab", "sw-digit-y", "sw-digit-more", "sw-share", "sw-share-agy"]
 CAP_WS = so.create_workspace("capped", max_runs_per_day=1)["id"]
 for c in CARDS:
     so.register_session(c, c, cwd=str(TMP / "work"), model="agy" if c.endswith("-agy") else "",
                         workspace_id=CAP_WS if c == "sw-slot-cap" else WS)
 so.record_run("sw-slot-cap", 0, "today's only run", {}, "ok", 0, so._now(), so._now(), CAP_WS)
 so.AGY_CONVERSATIONS_DIR.mkdir(parents=True)
-for c in ("sw-agy", "sw-slot-agy"):
+for c in ("sw-agy", "sw-slot-agy", "sw-share-agy"):
     (so.AGY_CONVERSATIONS_DIR / f"{c}.db").touch()  # agy has this conversation → the terminal resumes it
 
 results = {}   # case → list of failures
@@ -367,6 +375,172 @@ class Term:
 
     async def close(self):
         await self.ws.close()
+
+
+class Viewer(Term):
+    """A window on a terminal that keeps what it is shown. mini=True is the mini view."""
+
+    async def open(self, card, mini=False, restart=False):
+        import websockets
+        url = f"ws://127.0.0.1:{PORT}/ws/terminal?session={card}" + "&mini=1" * mini + "&restart=1" * restart
+        self.ws, self.out = await websockets.connect(url), b""
+        self.drain = asyncio.create_task(self._drain())
+        return self
+
+    async def _drain(self):
+        try:
+            async for m in self.ws:
+                self.out += m if isinstance(m, bytes) else m.encode()
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def closed(self):
+        """(code, reason) of the server's close, or (None, None) while the window is still attached."""
+        try:
+            await asyncio.wait_for(asyncio.shield(self.drain), 5)
+        except asyncio.TimeoutError:
+            pass
+        return self.ws.close_code, self.ws.close_reason
+
+    async def resize(self, rows, cols, focus=False):
+        await self.ws.send(json.dumps({"t": "r", "r": rows, "c": cols, **({"f": 1} if focus else {})}))
+
+
+async def two_windows():
+    """21 · the mini view and the dashboard card on ONE terminal."""
+    card = "sw-share"
+
+    def opens():
+        return events(session=card, who="term", ev="open")
+
+    def turns():
+        return events(session=card, who="term", ev="end")
+
+    async def said(word, *views):
+        return await until(lambda: all(word.encode() in v.out for v in views), 10)
+
+    def queue():
+        return next(s for s in httpx.get(BASE + "/api/sessions").json() if s["id"] == card).get("term_queue")
+
+    main = await Viewer().open(card)
+    await until(lambda: events(session=card, ev="ready"))
+    await main.type("say=before-join\r")
+    await said("before-join", main)
+    other = await Viewer().open(card)
+    case(21, "a second ordinary dashboard tab is still refused",
+         await other.closed() == (4409, "Terminal is open in another tab"), await other.closed())
+    other = await Viewer().open(card, restart=True)
+    case(21, "nor can its Reload take the terminal while no mini view is on it",
+         await other.closed() == (4409, "Terminal is open in another tab") and main.ws.close_code is None,
+         await other.closed())
+    mini = await Viewer().open(card, mini=True)
+    case(21, "the mini view joins the same PTY and is shown what is already on screen",
+         await said("before-join", mini) and len(opens()) == 1, (mini.ws.close_code, len(opens())))
+    await main.type("say=from-main\r")
+    case(21, "typing in the card reaches the CLI; both windows get the output",
+         await said("from-main", main, mini), (main.out[-80:], mini.out[-80:]))
+    await mini.type("say=from-mini\r")
+    case(21, "typing in the mini view reaches the CLI; both windows get the output",
+         await said("from-mini", main, mini), (main.out[-80:], mini.out[-80:]))
+
+    def size():
+        pids = [e["pid"] for e in opens()]
+        fd = os.open(f"/proc/{pids[-1]}/fd/0", os.O_RDONLY | os.O_NOCTTY)
+        try:
+            return tuple(os.get_terminal_size(fd))
+        finally:
+            os.close(fd)
+
+    if Path("/proc/self/fd").is_dir():
+        await main.resize(30, 120, focus=True)
+        await until(lambda: size() == (120, 30), 5)
+        await mini.resize(12, 50)
+        await asyncio.sleep(0.5)
+        case(21, "the other window only fitting does not take the size", size() == (120, 30), size())
+        await mini.resize(12, 50, focus=True)
+        case(21, "focusing a window gives it the size", await until(lambda: size() == (50, 12), 5), size())
+        await main.type("x\x7f")
+        case(21, "so does typing in it", await until(lambda: size() == (120, 30), 5), size())
+
+    n = len(turns())
+    await main.type("query\r")
+    await until(lambda: len(turns()) > n)
+    for v in (main, mini):                          # every xterm answers; only one answer may arrive
+        await v.key("\x1b[3;1R")
+    await asyncio.sleep(0.8)
+    case(21, "a terminal query is answered once, not once per window", len(events(session=card, ev="cpr")) == 1,
+         len(events(session=card, ev="cpr")))
+
+    await mini.type("half")
+    sig = send(card, "both windows signal")
+    await asyncio.sleep(3)
+    case(21, "a draft typed in the mini view holds a signal, as in the card",
+         sig_status(sig) == "pending" and queue() == 1 and not events(session=card, ev="paste_start"),
+         (sig_status(sig), queue()))
+    await main.type(" done\r")
+    await until(lambda: finished(sig), 25)
+    case(21, "then it is typed once into the shared terminal",
+         finished(sig) and len(events(session=card, ev="paste_start")) == 1 and len(opens()) == 1,
+         (sig_status(sig), len(events(session=card, ev="paste_start"))))
+
+    await main.close()
+    await asyncio.sleep(1)
+    await mini.type("say=mini-alone\r")
+    case(21, "closing the card leaves the mini view's terminal running",
+         await said("mini-alone", mini) and not events(session=card, ev="exit"), events(session=card, ev="exit"))
+    main = await Viewer().open(card)
+    case(21, "and the card can come back to it", await said("mini-alone", main) and len(opens()) == 1,
+         (await main.closed(), len(opens())))
+    await main.close()
+    await asyncio.sleep(0.5)
+    main = await Viewer().open(card, restart=True)
+    case(21, "Reload on the card restarts the CLI once and tells the mini view to re-attach",
+         await mini.closed() == (4410, "Terminal restarted") and await until(lambda: len(opens()) == 2)
+         and await until(lambda: events(session=card, ev="exit")), (await mini.closed(), len(opens())))
+    mini = await Viewer().open(card, mini=True)
+    await mini.type("say=after-restart\r")
+    case(21, "both are on the new CLI", await said("after-restart", main, mini) and len(opens()) == 2, len(opens()))
+    await main.close()
+    await mini.close()
+    case(21, "the last window leaving ends the CLI",
+         await until(lambda: len(events(session=card, ev="exit")) == 2, 10), events(session=card, ev="exit"))
+
+    main = await Viewer().open("sw-share-agy")      # no turn hooks: a signal evicts the terminal
+    await until(lambda: events(session="sw-share-agy", ev="ready"))
+    mini = await Viewer().open("sw-share-agy", mini=True)
+    sig = send("sw-share-agy", "evict both work=3")
+    await until(lambda: events(session="sw-share-agy", who="run", ev="start"))
+    got = await main.closed(), await mini.closed()
+    case(21, "a background run closes every window with 4409", got == ((4409, "Agent is working"),) * 2, got)
+    late = await Viewer().open("sw-share-agy", mini=True)
+    case(21, "and a mini view cannot join during the run", await late.closed() == (4409, "Agent is working"),
+         await late.closed())
+    await until(lambda: finished(sig))
+
+
+def shared_pty_units():
+    r, w = os.pipe()
+    term = so._PosixPty.__new__(so._PosixPty)
+    term.fd, term.pid = r, 2 ** 22 + 1              # no such process
+    term.close()
+    reused = os.open(os.devnull, os.O_RDONLY)       # the kernel hands the same number out again
+    term.close()
+    try:
+        os.fstat(reused)
+        alive = True
+    except OSError:
+        alive = False
+    case(21, "closing a PTY twice does not close whatever took its fd number", alive, (r, reused))
+    if not hasattr(so, "TermShare"):
+        return case(21, "one PTY can have several viewers", False, "no TermShare")
+    share = so.TermShare(None)
+    share.record(b"\x1b[?2004h")
+    for _ in range(3000):
+        share.record(b"\x1b[6n" + b"x" * 200)
+    out = share.replay()
+    case(21, "the replay is bounded, keeps modes set in the part it dropped and asks no queries",
+         out.startswith(b"\x1bc") and b"\x1b[?2004h" in out and b"\x1b[6n" not in out
+         and len(out) < so._REPLAY_CAP + 100, (len(out), out[:20]))
 
 
 def writer_intervals(card):
@@ -868,6 +1042,8 @@ async def main():
     for t in terms.values():
         await t.close()
 
+    await two_windows()
+
     # 4 · across every case above, no two writers of one card ever overlapped
     for c in CARDS:
         bad = overlaps(c)
@@ -916,6 +1092,7 @@ try:
         print("SKIP cases 1-8 on Windows: the fake CLI needs a POSIX raw tty "
               "(the hook command above still ran through cmd and PowerShell)")
     else:
+        shared_pty_units()
         asyncio.run(main())
 finally:
     proc.kill()

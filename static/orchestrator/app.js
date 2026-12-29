@@ -9,7 +9,14 @@ const $ = (id) => document.getElementById(id);
 // Nhờ vậy 2 workspace mở song song mà KHÔNG phải bóc mọi state toàn cục của canvas
 // (cvTerms, selSid, currentWS…) thành object per-pane: mỗi pane là một document
 // riêng nên các biến đó vốn đã tách sẵn.
+//   MINI   (/?mini=1[&agent=]) — a status row and one agent's terminal, for a small window kept on top.
 const PANE = new URLSearchParams(location.search).has("pane");
+const MINI = !PANE && new URLSearchParams(location.search).has("mini");
+
+// The agent last picked in the dashboard, shared with the mini view through the `storage` event.
+const LAST_AGENT = "orch-last-agent";
+function noteAgent(sid) { try { localStorage.setItem(LAST_AGENT, sid); } catch { /* private mode */ } }
+const STATUS_BADGE = { running: "b-blue", paused: "b-amber", stopped: "b-red" };
 
 // <svg class="ic"><use href="#i-play"/></svg> — sprite nằm cuối index.html.
 const ic = (name, cls) => `<svg class="ic ${cls || ""}"><use href="#i-${name}"/></svg>`;
@@ -1297,6 +1304,7 @@ function focusNode(nid) {
   const el = $("world").querySelector(`.node[data-nid="s:${CSS.escape(sid)}"]`);
   if (!el) return;
   selectNode(sid);
+  noteAgent(sid);
   sideOpen(false);
   // remove + đọc offsetWidth = ép reflow, không thì nháy lại đúng card đó sẽ không chạy.
   for (const n of $("world").querySelectorAll(".node.found")) n.classList.remove("found");
@@ -1547,6 +1555,9 @@ function startTerm(t) {
   t.term.loadAddon(t.fit);
   t.term.open(t.host);
   if (t.key.startsWith("ed:")) wireEditorTerm(t);
+  // One PTY can have two windows on it and only one size: the one you are in sets it.
+  t.term.textarea?.addEventListener("focus", () => { if (document.hasFocus()) claimTerm(t); });
+  t.host.addEventListener("pointerdown", () => claimTerm(t), { capture: true });   // already focused: no focus event
   t.term.onData((d) => { if (t.ws.readyState === 1) t.ws.send(JSON.stringify({ t: "i", d })); });
   connectTerm(t);
 }
@@ -1557,10 +1568,11 @@ function connectTerm(t) {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const path = t.wsPath
     || `/ws/terminal?session=${encodeURIComponent(t.sid)}`
-       + (t.cli ? `&cli=${encodeURIComponent(t.cli)}` : "");
-  t.ws = new WebSocket(`${proto}://${location.host}${path}`);
+       + (t.cli ? `&cli=${encodeURIComponent(t.cli)}` : "") + (MINI ? "&mini=1" : "");
+  // Reload, a CLI switch or a pinned session: restart even while another window keeps the PTY alive.
+  t.ws = new WebSocket(`${proto}://${location.host}${path}${restartTerms.delete(t.key) ? "&restart=1" : ""}`);
   t.ws.binaryType = "arraybuffer";
-  t.ws.onopen = () => { t.waiting = false; t.sent = ""; fitTerm(t, true); t.openAt = performance.now(); t.firstAt = null; termSettle(t, 5000); };
+  t.ws.onopen = () => { t.waiting = false; t.sent = ""; fitTerm(t, true, MINI && document.hasFocus() && !t.host.closest("[inert]")); t.openAt = performance.now(); t.firstAt = null; termSettle(t, 5000); };
   t.ws.onmessage = (e) => { t.term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data)); t.firstAt ??= performance.now(); termSettle(t, 150); };
   t.ws.onclose = (e) => {
     termReady(t);
@@ -1571,7 +1583,13 @@ function connectTerm(t) {
       t.retry = setTimeout(() => { if (cvTerms[t.key] === t) connectTerm(t); }, 3000);
       return;
     }
-    if (t.term) t.term.write("\r\n\x1b[31m[disconnected — press 🔄 to reload]\x1b[0m\r\n");
+    if (e.code === 4410) {   // restarted from another window: join the new PTY
+      t.retry = setTimeout(() => { if (cvTerms[t.key] === t) connectTerm(t); }, 500);
+      return;
+    }
+    const lost = MINI ? "[disconnected — press Reconnect]" : "[disconnected — press 🔄 to reload]";
+    if (t.term) t.term.write(`\r\n\x1b[31m${lost}\x1b[0m\r\n`);
+    if (MINI) { t.dead = true; miniRender(); }
   };
 }
 
@@ -1595,15 +1613,16 @@ function termReady(t) {
 
 // Cửa sổ đang ẩn (nằm trong [inert]) giữ nguyên cỡ cũ: báo PTY một cỡ mới là CLI vẽ lại cả màn.
 // force = lúc socket vừa mở: card ẩn vẫn có hộp thật (xếp chồng cùng khung), cỡ đó là đúng.
-function fitTerm(t, force) {
+function fitTerm(t, force, focus) {
   if (!t.term || !t.fit || !t.host.isConnected || !t.host.offsetWidth || !t.host.offsetHeight) return;
   if (!force && t.host.closest("[inert]")) return;
   try { t.fit.fit(); } catch { return; }
   const c = t.term.cols, r = t.term.rows;
   if (c < 2 || r < 2 || !t.ws || t.ws.readyState !== 1 || t.sent === c + "x" + r) return;
   t.sent = c + "x" + r;
-  t.ws.send(JSON.stringify({ t: "r", c, r }));
+  t.ws.send(JSON.stringify(focus ? { t: "r", c, r, f: 1 } : { t: "r", c, r }));
 }
+function claimTerm(t) { t.sent = ""; fitTerm(t, false, true); }
 
 // Đường fit DUY NHẤT: hộp terminal đổi cỡ (resize cửa sổ, companion, cột phải, tab hiện lại)
 // → fit một lần sau khi loạt thay đổi lắng xuống.
@@ -1630,7 +1649,9 @@ function destroyTerm(sid) {
 
 // Reload session/terminal: hủy PTY cũ, refetch data (session id có thể đã xoay sau lần resume
 // trước) rồi render lại → attach phiên `claude --resume` mới. Run nền đang chạy thì server bắt đợi.
+const restartTerms = new Set();
 async function reconnectTerm(sid, name) {
+  restartTerms.add(sid);
   destroyTerm(sid);
   await refreshAll();
 }
@@ -1767,7 +1788,7 @@ function startTerms() {
 
 function attachTerms() {
   const seen = new Set();
-  for (const slot of $("world").querySelectorAll(".term-slot")) {
+  for (const slot of $(MINI ? "mini-term" : "world").querySelectorAll(".term-slot")) {
     // key ≠ sid: một session mở được cả terminal agent lẫn card editor, hai xterm riêng.
     const key = slot.dataset.key || slot.dataset.sid;
     const sid = slot.dataset.sid;
@@ -2147,7 +2168,7 @@ function renderInspector() {
         ${engine === "codex"
           ? `<span class="eng-chip" title="Codex support was removed. Pick a Claude or Gemini model below, or unregister this agent.">codex · removed</span>`
           : `<span class="eng-chip eng-${esc(engine)}">${esc(engine)}</span>`}
-        ${badge(s.status, { running: "b-blue", paused: "b-amber", stopped: "b-red" }[s.status] || "b-gray")}
+        ${badge(s.status, STATUS_BADGE[s.status] || "b-gray")}
       </div>
     </div>
     ${now}
@@ -2411,6 +2432,7 @@ function cvInit() {
   world.addEventListener("click", (e) => {
     if (e.target.closest("button, select, input, textarea, option")) return;
     const card = e.target.closest(".agent-card[data-sid]");
+    if (card) noteAgent(card.dataset.sid);
     if (card && card.dataset.sid !== selSid) selectNode(card.dataset.sid);
   });
   world.addEventListener("dblclick", (e) => {
@@ -3793,6 +3815,7 @@ async function refreshNow() {
           .then((t) => (t.subtasks || []).map((x) => ({ ...x, workspace_id: w }))).catch(() => [])));
       HOME = { sessions: homeSessions, signals: homeSignals.items || [], subtasks: subs.flat(), now: health.now || "" };
       if (health.now) teamSkew = Date.now() - new Date(health.now).getTime();
+      if (MINI) { WORKSPACES = workspaces; miniRender(); return; }
       renderWorkspaces(workspaces);
       setConn(true);
       return;   // shell không đụng tới sessions/signals/runs — pane lo phần đó
@@ -3835,7 +3858,10 @@ async function refreshNow() {
     actSignals = signals.items; actRuns = runs.items; actSessions = sessions;
     if (boardVisible()) boardLoad().catch(() => {});
     renderActivity();
-  } catch (e) { console.error(e); if (!PANE) setConn(false); wsLoadEnd(); }
+  } catch (e) {
+    console.error(e); if (!PANE) setConn(false); wsLoadEnd();
+    if (MINI) $("mini-state").innerHTML = badge("offline", "b-red");
+  }
 }
 
 // ── Team: đội sub-agent của director (pstack) ────────────────────────────────
@@ -4862,6 +4888,94 @@ async function notifyToggle(box) {
 }
 window.notifyToggle = notifyToggle;
 
+// ── Mini view ───────────────────────────────────────────────────────────────
+// Reads what Home reads (HOME, filled by refreshNow) and reuses the card's terminal as it is.
+let miniPin = "";      // the agent picked here or by &agent=; "" = follow the main window
+let miniKey = "";      // the picker's options, so a refresh never rebuilds an open list
+// The desktop launcher overrides this to focus its own main window.
+window.openMain = () => window.open("/?view=home", "_blank");
+
+function lastAgent() { try { return localStorage.getItem(LAST_AGENT) || ""; } catch { return ""; } }
+const miniPickAgent = (agents, pin, last) =>
+  agents.find((s) => s.id === pin) || agents.find((s) => s.id === last) || agents[0] || null;
+const miniAgent = () => miniPickAgent(HOME.sessions.filter((s) => !s.team), miniPin, lastAgent());
+
+// One slot per agent seen, only the picked one shown. As with the cards, a terminal dies only when its
+// slot leaves the DOM: switching agents must not kill a CLI that only this window holds.
+function miniTerm(s) {
+  const box = $("mini-term"), alive = new Set(HOME.sessions.map((x) => x.id));
+  for (const el of [...box.children]) if (!alive.has(el.dataset.sid)) el.remove();
+  let slot = s && [...box.children].find((el) => el.dataset.sid === s.id);
+  if (s && !slot) {
+    slot = box.appendChild(Object.assign(document.createElement("div"), { className: "term-slot", inert: true }));
+    slot.dataset.sid = s.id;
+  }
+  const revealed = !!slot && slot.inert;
+  for (const el of box.children) el.inert = el !== slot;
+  attachTerms();
+  const t = revealed && cvTerms[s.id];
+  if (t) { if (document.hasFocus()) claimTerm(t); else scheduleFit(t); }   // the window may have changed size
+}
+
+function miniRender() {
+  const agents = HOME.sessions.filter((s) => !s.team), s = miniAgent();
+  const sel = $("mini-agent"), need = homeInbox().length;
+  const key = JSON.stringify(agents.map((a) => [a.id, a.name, a.workspace_id, wsLabel(a.workspace_id)]));
+  if (key !== miniKey) {
+    miniKey = key;
+    sel.replaceChildren(new Option("↺ Follow main window", ""));
+    for (const w of WORKSPACES) {
+      const own = agents.filter((a) => a.workspace_id === w.id);
+      if (!own.length) continue;
+      const g = Object.assign(document.createElement("optgroup"), { label: w.name || w.id });
+      g.append(...own.map((a) => new Option(a.name, a.id)));
+      sel.append(g);
+    }
+  }
+  $("mini-need").hidden = !need;
+  $("mini-need").textContent = `${need} need you`;
+  $("mini-empty").hidden = !!agents.length;
+  $("mini-term").hidden = sel.hidden = !s;
+  miniTerm(s);
+  const w = s && WORKSPACES.find((x) => x.id === s.workspace_id);
+  const off = !!w && w.status !== "active", held = !!s && (s.status === "paused" || s.status === "stopped");
+  const dead = !!s && !!cvTerms[s.id]?.dead;
+  const n = s ? HOME.sessions.filter((x) => x.team && x.team.director === s.id && x.status === "running").length : 0;
+  if (s) sel.value = s.id;
+  $("mini-state").innerHTML = !s ? ""
+    : (needsYou(HOME.signals).has(s.id) ? NEEDS_BADGE
+      : off ? badge(esc(w.status), "b-amber") : badge(esc(s.status), STATUS_BADGE[s.status] || "b-gray"))
+    + (dead ? " " + badge("disconnected", "b-red") : "");
+  $("mini-run").hidden = !n;
+  $("mini-run").textContent = `${n} running`;
+  const act = $("mini-act"), label = off ? "Activate" : held ? "Resume" : dead ? "Reconnect" : "";
+  act.hidden = !label;
+  act.textContent = label;
+  act.dataset.url = off ? `/api/workspaces/${encodeURIComponent(w.id)}/activate`
+    : held ? `/api/sessions/${encodeURIComponent(s.id)}/resume` : "";
+}
+
+window.miniAct = () => {
+  const url = $("mini-act").dataset.url, s = miniAgent();
+  if (url) return act(url);
+  if (s) { destroyTerm(s.id); miniRender(); }
+};
+
+function miniBoot() {
+  miniPin = new URLSearchParams(location.search).get("agent") || "";
+  applyTheme(themePref());
+  window.addEventListener("storage", (e) => {
+    if (e.key === "orch-theme") applyTheme(themePref());
+    if (e.key !== LAST_AGENT || miniPin) return;
+    if (HOME.sessions.some((s) => s.id === e.newValue)) miniRender(); else refreshAll();   // an agent made just now
+  });
+  window.addEventListener("focus", () => Object.values(cvTerms).forEach(claimTerm));
+  $("mini-agent").addEventListener("change", (e) => { miniPin = e.target.value; miniRender(); });
+  refreshAll();
+  // Polled like Home: an SSE stream would take one of the 6 connections the main window needs.
+  setInterval(() => { if (!document.hidden) refreshAll(); }, 3000);
+}
+
 // ── Boot ────────────────────────────────────────────────────────────────────
 // Hai vai, hai đường khởi động. Xem chú thích PANE ở đầu file.
 const qs = new URLSearchParams(location.search);
@@ -4909,6 +5023,8 @@ if (PANE) {
   // vĩnh viễn — shell mở thêm một cái nữa là 2 pane + shell = 3, phần còn lại cho fetch
   // mỏng đi thấy rõ. Shell poll thay thế (nó chỉ cần đếm session ở màn Home).
   if (!location.search.includes("nosse")) connectSSE();
+} else if (MINI) {
+  miniBoot();
 } else {
   applyTheme(themePref());
   notifySync();
