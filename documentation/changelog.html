@@ -100,6 +100,8 @@
   </ul>
   <h3>Fixed</h3>
   <ul>
+    <li>A workspace, group or agent name containing an apostrophe broke Rename, Delete and other buttons, and a crafted name could run code in the dashboard. Names are no longer placed into button code.</li>
+    <li>The Ctrl+K palette shows a sub-agent by its task title instead of its raw session name.</li>
     <li>Answering Claude Code's one-key feedback prompt in a terminal left the next message for that agent waiting until you typed again. A single digit left alone for 20 seconds no longer holds messages back.</li>
     <li>Pressing Enter in an agent's editor reset its signal budget with other agents, which also lifted the cap between them. Only work typed in the agent's own terminal resets it now.</li>
     <li>A message for an agent with an open terminal was held back while three or more agents were running in the background, so a director could wait many minutes for a sub-agent's report. It is now pasted as soon as the terminal is free.</li>
