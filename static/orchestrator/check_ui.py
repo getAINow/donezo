@@ -1446,6 +1446,16 @@ try:
 except FileNotFoundError:
     pass
 
+# 27 · The workspace tabs stay centred in the top bar whatever the title and the right-hand items measure.
+bar = HTML.split('<div id="hdr-ws"', 1)[1].split('<div id="attn"', 1)[0]
+check("the workspace tabs are centred in the top bar",
+      {what for what, ok in (
+          ("#hdr-ws: three columns, equal flexible sides", re.search(
+              r"#hdr-ws:not\(\[hidden\]\) \{ display: grid; grid-template-columns: minmax\([^,]+, 1fr\) auto minmax\([^,]+, 1fr\)", style)),
+          ("title, tabs, one right-hand group, no spacer", 'class="pb-right"' in bar and 'class="spacer"' not in bar),
+      ) if not ok},
+      "see the #hdr-ws rule in index.html")
+
 if fails:
     print("\n" + "\n\n".join(fails))
     sys.exit(1)
