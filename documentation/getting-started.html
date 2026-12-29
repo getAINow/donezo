@@ -69,49 +69,82 @@ project should be a git repository, because sub-agents need git to work on their
 
 <h2 id="install">1. Install Donezo</h2>
 
-<p>Donezo runs from source: you clone the repository and start it with Python 3.10 or newer.</p>
+<p>Paste one line into a terminal. It downloads Donezo into a <code>donezo</code> folder in your home folder,
+installs what it needs inside that folder, and adds <strong>Donezo</strong> to your apps. It does not need
+administrator rights. If Python or Git is missing, it stops and shows you the command that installs it. Run the same
+line again whenever you want to update.</p>
 
 <h3 id="windows">Windows</h3>
-<p>In PowerShell, install Python (<code>winget install Python.Python.3.12</code>) and Git
-(<code>winget install Git.Git</code>), then open a new PowerShell window so both are found:</p>
-<pre><code>git clone https://github.com/getAINow/donezo.git
+<p>In PowerShell:</p>
+<pre><code>irm https://raw.githubusercontent.com/getAINow/donezo/master/install.ps1 | iex</code></pre>
+<p>Then open <strong>Donezo</strong> from the Start menu.</p>
+
+<h3 id="macos">macOS</h3>
+<p>In Terminal:</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/getAINow/donezo/master/install.sh | sh</code></pre>
+<p>Then open <strong>Donezo</strong> from Spotlight or Launchpad.</p>
+
+<h3 id="linux">Linux</h3>
+<p>In a terminal:</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/getAINow/donezo/master/install.sh | sh</code></pre>
+<p>Then open <strong>Donezo</strong> from your app menu.</p>
+
+<p>You land on <span class="ui">Home</span>. You can also type <code>donezo</code> in a terminal to open it.</p>
+
+<h3 id="read-first">Prefer to read it first?</h3>
+<p>Download the script, read it, then run it. On macOS and Linux:</p>
+<pre><code>curl -fsSLO https://raw.githubusercontent.com/getAINow/donezo/master/install.sh
+less install.sh
+sh install.sh</code></pre>
+<p>On Windows:</p>
+<pre><code>irm https://raw.githubusercontent.com/getAINow/donezo/master/install.ps1 -OutFile install.ps1
+notepad install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1</code></pre>
+
+<h3 id="by-hand">Install by hand</h3>
+<p>The same steps, one by one. Donezo runs from source, with Python 3.10 or newer.</p>
+<details>
+  <summary>Windows</summary>
+  <p>In PowerShell, install Python (<code>winget install Python.Python.3.12</code>) and Git
+  (<code>winget install Git.Git</code>), then open a new PowerShell window so both are found:</p>
+  <pre><code>git clone https://github.com/getAINow/donezo.git
 cd donezo
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python session_orchestrator.py serve</code></pre>
-<p>If PowerShell refuses to run <code>Activate.ps1</code>, run
-<code>Set-ExecutionPolicy -Scope Process RemoteSigned</code> and try again. The window that runs the server must stay
-open: close it to stop.</p>
-
-<h3 id="macos">macOS</h3>
-<p>The <code>python3</code> built into macOS is 3.9, which is too old. Use Homebrew's:</p>
-<pre><code>brew install python@3.12 git
+pip install -r requirements.txt -r requirements-desktop.txt
+python donezo_app.py --install-shortcut</code></pre>
+  <p>If PowerShell refuses to run <code>Activate.ps1</code>, run
+  <code>Set-ExecutionPolicy -Scope Process RemoteSigned</code> and try again.</p>
+</details>
+<details>
+  <summary>macOS</summary>
+  <p>The <code>python3</code> built into macOS is 3.9, which is too old. Use Homebrew's:</p>
+  <pre><code>brew install python@3.12 git
 git clone https://github.com/getAINow/donezo.git
 cd donezo
 python3.12 -m venv .venv &amp;&amp; source .venv/bin/activate
-pip install -r requirements.txt
-python session_orchestrator.py serve</code></pre>
-
-<h3 id="linux">Linux (Debian, Ubuntu; Python 3.10 or newer)</h3>
-<pre><code>sudo apt install python3 python3-venv git
+pip install -r requirements.txt -r requirements-desktop.txt
+python donezo_app.py --install-shortcut</code></pre>
+</details>
+<details>
+  <summary>Linux (Debian, Ubuntu)</summary>
+  <p>Use the system Python (<code>/usr/bin/python3</code>), not Anaconda's: the Donezo window cannot draw with that one.</p>
+  <pre><code>sudo apt install python3 python3-venv git
 git clone https://github.com/getAINow/donezo.git
 cd donezo
-python3 -m venv .venv &amp;&amp; source .venv/bin/activate
-pip install -r requirements.txt
-python session_orchestrator.py serve</code></pre>
-
-<p>Then open <code>http://localhost:8992</code> in your browser. You land on <span class="ui">Home</span>.</p>
-
-<h3 id="app">Open Donezo as an app</h3>
-<p>Donezo can also run in its own window, started like any other app. In the <code>donezo</code> folder, with the
-virtual environment active:</p>
-<pre><code>pip install -r requirements-desktop.txt
+/usr/bin/python3 -m venv .venv &amp;&amp; . .venv/bin/activate
+pip install -r requirements.txt -r requirements-desktop.txt
 python donezo_app.py --install-shortcut</code></pre>
-<p>Then find <strong>Donezo</strong> in the Start menu (Windows), in Spotlight or Launchpad (macOS), or in your app
-menu (Linux). You can also type <code>donezo</code> in a terminal. On Linux, create the environment with the system
-Python (<code>/usr/bin/python3</code>), not Anaconda's. To remove the shortcut, run
-<code>python donezo_app.py --remove-shortcut</code>.</p>
+</details>
+
+<h3 id="app">Remove it, or run it without a window</h3>
+<p>To remove Donezo, run <code>donezo --remove-shortcut</code> in a terminal, then delete the <code>donezo</code>
+folder.</p>
+<p>On a server, end the install line with <code>| DONEZO_NO_DESKTOP=1 sh</code> to leave out the window and the app
+menu entry (on Windows, run <code>$env:DONEZO_NO_DESKTOP = '1'</code> first). To run only the server, in the <code>donezo</code> folder with the virtual environment active:</p>
+<pre><code>python session_orchestrator.py serve</code></pre>
+<p>Then open <code>http://localhost:8992</code> in your browser. The terminal that runs the server must stay open: close
+it to stop.</p>
 
 <h2 id="connect">2. Connect <code>signal</code></h2>
 <p><code>signal</code> is the tool server built into Donezo. Agents use it to message each other, and the

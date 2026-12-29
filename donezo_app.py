@@ -423,8 +423,11 @@ def _desktop_arg(arg):
     return '"' + arg.replace("\\", "\\\\").replace("%", "%%") + '"'
 
 
-def _command(path_extra=""):
-    path = f'PATH="$PATH":{shlex.quote(path_extra)}\nexport PATH\n' if path_extra else ""
+def _command(keep_path=False):
+    # An app menu starts programs with the desktop's PATH, where a CLI added by a shell profile is not
+    # found: keep the installing shell's. dict: installing again from inside Donezo must not double it.
+    dirs = dict.fromkeys(d for d in os.environ.get("PATH", "").split(":") if os.path.isabs(d))
+    path = f'PATH="$PATH":{shlex.quote(":".join(dirs))}\nexport PATH\n' if keep_path and dirs else ""
     return f'#!/bin/sh\n# {MARKER}\n{path}exec {shlex.join(SELF)} "$@"\n'.encode()
 
 
@@ -432,12 +435,15 @@ def _linux_files():
     data = Path(os.environ.get("XDG_DATA_HOME", ""))
     if not data.is_absolute():
         data = Path.home() / ".local" / "share"
+    command = Path.home() / ".local" / "bin" / "donezo"
+    # Through the command, for its PATH, unless that file is somebody else's and stays.
+    start = [str(command)] if _replaceable(command) else SELF
     entry = ("[Desktop Entry]\nType=Application\nName=Donezo\n"
-             f"Comment={COMMENT}\nExec={' '.join(map(_desktop_arg, SELF))}\n"
+             f"Comment={COMMENT}\nExec={' '.join(map(_desktop_arg, start))}\n"
              f"Icon={str(ICON).replace(chr(92), chr(92) * 2)}\nTerminal=false\nCategories=Development;\n"
              f"StartupNotify=true\nStartupWMClass=donezo\n{MARKER}\n")
     return [(data / "applications" / "donezo.desktop", entry.encode(), 0o644),
-            (Path.home() / ".local" / "bin" / "donezo", _command(), 0o755)]
+            (command, _command(keep_path=True), 0o755)]
 
 
 def _mac_files():
@@ -450,9 +456,8 @@ def _mac_files():
         "CFBundleName": "Donezo", "CFBundleIdentifier": "io.github.getainow.donezo",
         "CFBundleExecutable": "donezo", "CFBundleIconFile": "donezo.icns",
         "CFBundlePackageType": "APPL", "X-Donezo-Generated": 1, "CFBundleGetInfoString": MARKER})
-    # Finder starts apps with a bare PATH, where no agent CLI is found: keep the installing shell's.
     return [(contents / "Info.plist", plist, 0o644),
-            (contents / "MacOS" / "donezo", _command(os.environ.get("PATH", "")), 0o755),
+            (contents / "MacOS" / "donezo", _command(keep_path=True), 0o755),
             (contents / "Resources" / "donezo.icns", b"icns" + (8 + len(chunks)).to_bytes(4, "big") + chunks,
              0o644),
             (Path.home() / ".local" / "bin" / "donezo", _command(), 0o755)]
