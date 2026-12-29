@@ -111,9 +111,9 @@ def tree():
             for p in Path(tmp, top).rglob("*") if p.is_file() and p.name != "mimeinfo.cache"}
 
 
-def run(flag, script=HERE / "donezo_app.py"):
+def run(flag, script=HERE / "donezo_app.py", **env):
     r = subprocess.run([sys.executable, str(script), flag], capture_output=True, text=True, timeout=120,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace", env={**os.environ, **env})
     assert not r.stderr, r.stderr
     return r
 
@@ -161,19 +161,29 @@ else:
     keep.write_text("mine")
     before = tree()
     if sys.platform.startswith("linux"):
-        r = run("--install-shortcut", spaced / "donezo_app.py")
+        shell_path = f"/opt/it's $HOME/bin:.:/opt/nvm/bin:{os.environ['PATH']}:/opt/nvm/bin"
+        r = run("--install-shortcut", spaced / "donezo_app.py", PATH=shell_path, CHECK_SECRET="hunter2")
         assert r.returncode == 0 and str(entry) in r.stdout and str(command) in r.stdout, r
         lines = dict(ln.split("=", 1) for ln in entry.read_text().splitlines() if "=" in ln)
         assert (lines["Name"], lines["Terminal"], lines["StartupWMClass"]) == ("Donezo", "false", "donezo"), lines
         assert lines["X-Donezo-Generated"] == "1" and Path(lines["Icon"]).is_file(), lines
         script = str(spaced / "donezo_app.py")
-        assert shlex.split(lines["Exec"]) == [sys.executable, script], lines["Exec"]
+        assert shlex.split(lines["Exec"]) == [str(command)], lines["Exec"]
         assert os.access(command, os.X_OK) and shlex.split(command.read_text().splitlines()[-1]) \
             == ["exec", sys.executable, script, "$@"], command.read_text()
+        assert "hunter2" not in entry.read_text() + command.read_text(), "more than PATH was written"
+        # Started as the app menu does, with the desktop's PATH: that one first, then the installing shell's.
+        body = command.read_text().splitlines()
+        body[-1] = 'printf %s "$PATH"'
+        seen = subprocess.run(["/bin/sh", "-c", "\n".join(body)], env={"PATH": "/desktop"}, check=True,
+                              capture_output=True, text=True).stdout.split(":")
+        assert seen[:3] == ["/desktop", "/opt/it's $HOME/bin", "/opt/nvm/bin"] and "." not in seen \
+            and seen.count("/opt/nvm/bin") == 1 and "/usr/bin" in seen, seen
         if shutil.which("desktop-file-validate"):
             subprocess.run(["desktop-file-validate", str(entry)], check=True)
         first = tree()
-        assert run("--install-shortcut", spaced / "donezo_app.py").returncode == 0 and tree() == first
+        assert run("--install-shortcut", spaced / "donezo_app.py", PATH=shell_path).returncode == 0 \
+            and tree() == first
         assert set(first) - set(before) == {entry, command}
         r = run("--remove-shortcut")
         assert r.returncode == 0 and tree() == before and str(entry) in r.stdout, (r, tree())
@@ -187,6 +197,10 @@ else:
     for install in (True, False):
         code, said = quiet(install, "linux")
         assert code == 1 and tree() == foreign and str(entry) in said and str(command) in said, said
+    # Only the command is somebody else's: the menu entry must not start it.
+    entry.unlink()
+    assert quiet(True, "linux")[0] == 1 and command.read_text() == "#!/bin/sh\nExec=/usr/bin/other\n"
+    assert shlex.split(entry.read_text().split("\nExec=")[1].splitlines()[0]) == app.SELF, entry.read_text()
     command.write_text("#!/bin/sh\n# Opens the Donezo desktop window. Made by hand on 2026-12-29; safe to delete.\n")
     entry.write_text(f"[Desktop Entry]\nName=Donezo\nExec={command}\n")
     assert quiet(True, "linux")[0] == 0 and app.MARKER in entry.read_text() and app.MARKER in command.read_text()

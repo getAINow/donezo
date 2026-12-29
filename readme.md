@@ -85,6 +85,28 @@ At least one, installed and logged in:
 
 ### 2. Install Donezo
 
+One line downloads Donezo into `~/donezo`, installs what it needs inside that folder and adds **Donezo**
+to your apps. If Python or Git is missing, it stops and shows the command that installs it.
+
+**Windows**, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/getAINow/donezo/master/install.ps1 | iex
+```
+
+**macOS and Linux**, in a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/getAINow/donezo/master/install.sh | sh
+```
+
+Then open **Donezo** from the Start menu, Spotlight or your app menu, or type `donezo`. Prefer to read it first?
+[install.sh](install.sh) and [install.ps1](install.ps1): download, read, then run the file.
+On a server, end the line with `| DONEZO_NO_DESKTOP=1 sh` to leave out the window and the app menu entry.
+
+<details>
+<summary>Install by hand</summary>
+
 Donezo runs from source, with Python 3.10 or newer.
 
 **Windows.** In PowerShell, install Python (`winget install Python.Python.3.12`) and Git
@@ -95,12 +117,12 @@ git clone https://github.com/getAINow/donezo.git
 cd donezo
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python session_orchestrator.py serve
+pip install -r requirements.txt -r requirements-desktop.txt
+python donezo_app.py --install-shortcut
 ```
 
 If PowerShell refuses to run `Activate.ps1`, run `Set-ExecutionPolicy -Scope Process RemoteSigned`
-and try again. The window that runs the server must stay open: close it to stop.
+and try again.
 
 **macOS.** The `python3` built into macOS is 3.9, which is too old. Use Homebrew's:
 
@@ -109,32 +131,25 @@ brew install python@3.12 git
 git clone https://github.com/getAINow/donezo.git
 cd donezo
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python session_orchestrator.py serve
+pip install -r requirements.txt -r requirements-desktop.txt
+python donezo_app.py --install-shortcut
 ```
 
-**Linux** (Debian, Ubuntu; Python 3.10 or newer):
+**Linux** (Debian, Ubuntu). Use the system Python, not Anaconda's, or the window cannot draw:
 
 ```bash
 sudo apt install python3 python3-venv git
 git clone https://github.com/getAINow/donezo.git
 cd donezo
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python session_orchestrator.py serve
+/usr/bin/python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt -r requirements-desktop.txt
+python donezo_app.py --install-shortcut
 ```
 
-Then open <http://localhost:8992>.
+To run only the server, `python session_orchestrator.py serve`, then open <http://localhost:8992>.
+</details>
 
-**Open it as an app** (its own window, in your app menu or Start menu, and as the `donezo` command). In the same
-environment:
-
-```bash
-pip install -r requirements-desktop.txt
-python donezo_app.py --install-shortcut    # --remove-shortcut undoes it
-```
-
-On Linux, make the environment with the system Python (`/usr/bin/python3`), not Anaconda's.
+To remove it, run `donezo --remove-shortcut`, then delete the folder.
 
 ### 3. Connect the agents' tools
 
@@ -248,8 +263,8 @@ Logs: `journalctl --user -u donezo -f`.
 
 ### Update
 
-In the `donezo` folder, with its virtual environment active: `git pull`, then
-`pip install -r requirements.txt`, then restart.
+Run the installer again, then restart Donezo. By hand, in the `donezo` folder with its virtual environment
+active: `git pull`, then `pip install -r requirements.txt`, then restart.
 
 ## Development
 

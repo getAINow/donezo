@@ -211,7 +211,8 @@ loginctl enable-linger "$USER"     # start at boot, not only when you log in</co
 </details>
 
 <h2 id="update">Updating</h2>
-<p>In the <code>donezo</code> folder, with its virtual environment active, run <code>git pull</code>, then
+<p>Run the <a href="getting-started.html#install">installer</a> again, then restart Donezo. By hand: in the
+<code>donezo</code> folder, with its virtual environment active, run <code>git pull</code>, then
 <code>pip install -r requirements.txt</code>, then restart the server.</p>
 <p>See what changed in the <a href="changelog.html">changelog</a>.</p>
 
@@ -220,7 +221,7 @@ loginctl enable-linger "$USER"     # start at boot, not only when you log in</co
   <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
   <tbody>
     <tr><td>The dashboard does not open, or the server says the port is in use</td><td>Set <code>ORCH_PORT</code> in <code>.env</code> and open that port instead.</td></tr>
-    <tr><td>macOS: the install fails on a Python version</td><td>Use Homebrew's <code>python3.12</code>, as in <a href="getting-started.html#macos">the macOS steps</a>.</td></tr>
+    <tr><td>macOS: the install fails on a Python version</td><td>Use Homebrew's <code>python3.12</code>, as in <a href="getting-started.html#by-hand">the macOS steps</a>.</td></tr>
     <tr><td>An agent cannot find <code>send_signal</code> or <code>spawn_subagent</code></td><td>Press <span class="ui">Connect</span> next to <code>signal</code> in <a href="#connections">Connections</a>, then press reload on the card.</td></tr>
     <tr><td>A CLI is not found</td><td>Set <code>CLAUDE_BIN</code> or <code>ORCH_AGY_BIN</code> to its full path. Also check you are logged in to that CLI.</td></tr>
     <tr><td>A terminal shows <span class="ui">disconnected — press 🔄 to reload</span></td><td>Press the reload button on the card's left edge.</td></tr>
