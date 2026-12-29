@@ -170,6 +170,9 @@ function esc(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+// "1 terminal", "2 terminals"
+const pl = (x, w) => `${x} ${w}${x === 1 ? "" : "s"}`;
+
 function shortTime(iso) {
   if (!iso) return "";
   return String(iso).slice(11, 19);
@@ -635,7 +638,6 @@ function renderInbox() {
   $("home-badge").textContent = n;
   const run = HOME.sessions.filter((s) => s.status === "running");
   const k = new Set(run.map((s) => s.workspace_id)).size;
-  const pl = (x, w) => `${x} ${w}${x === 1 ? "" : "s"}`;
   // Only what there is: the boxes below already say when there is nothing.
   $("home-sum").innerHTML = [n && `<span class="need">${pl(n, "thing")} need${n === 1 ? "s" : ""} you</span>`,
     run.length && `${pl(run.length, "agent")} working in ${pl(k, "workspace")}`].filter(Boolean).join(" · ");
@@ -703,8 +705,8 @@ let ACTIVE = -1;      // tab đang xem; -1 = màn Home
 // Trang toàn màn của shell ("settings"), đè lên Home/pane; "" = không có. Workspace
 // đang mở vẫn sống bên dưới (iframe chỉ bị ẩn) để quay lại không phải tải lại terminal.
 let VIEW = "";
-const SUBS = { settings: ["connections", "tools", "performance", "removed", "general"], librarian: ["librarian"] };
-const SUB = { settings: "connections", librarian: "librarian" };
+const SUBS = { settings: ["general", "connections", "tools", "performance", "removed"], librarian: ["librarian"] };
+const SUB = { settings: "general", librarian: "librarian" };
 
 function shellLoad() {
   try { return JSON.parse(localStorage.getItem("orch-shell")) || {}; } catch { return {}; }
@@ -951,7 +953,7 @@ function pageLeave() {
 
 function openPage(view, sub) {
   if (PANE || !SUBS[view]) return;
-  sub = [sub, SUB[view]].find((x) => SUBS[view].includes(x)) || SUBS[view][0];
+  if (!SUBS[view].includes(sub)) sub = SUBS[view][0];   // no section named: the first one
   pageLeave();
   VIEW = view;
   SUB[view] = sub;
@@ -2705,23 +2707,36 @@ function showMsg(id, text, ok) {
 // trình này, nên thiếu là agent chạy một lúc rồi mới chết với "command not found". Chấm đỏ trên
 // nút topbar nói trước khi chuyện đó xảy ra — không ai tự mở modal để kiểm tra thứ mình chưa
 // biết là đang thiếu.
+// Said for people who do not edit media by hand; the server's own text and the path are in the tooltip.
+const TOOL_WHAT = { ffmpeg: "Cuts, joins and converts video and sound", ffprobe: "Reads the length, size and format of a file",
+  ImageMagick: "Crops, resizes and combines pictures", "yt-dlp": "Downloads a video or its sound from a link",
+  SoX: "Edits and measures sound", ExifTool: "Reads and changes the date, camera and place stored in a file" };
+const noTicks = (t) => (t || "").replace(/`/g, "");
 function toolRows(list) {
   return list.map((t) => {
-    const ok = !!t.path;
-    const cls = ok ? "b-green" : t.required ? "b-red" : "b-gray";
-    // Thiếu: ưu tiên câu lệnh cài. Không chắc lệnh cho OS này (vd sox trên Windows) thì chỉ đưa
-    // link trang chủ — đoán một câu lệnh sai chỉ tốn thêm của người dùng một vòng thử.
-    const fix = ok ? "" : `<div class="tool-fix">${t.install ? `<code>${esc(t.install)}</code>` : ""}
-      <a href="${esc(t.site)}" target="_blank" rel="noopener">${
-        t.install ? "other ways to install" : "how to install"}</a></div>`;
-    return `<div class="tool-row">
-      <div class="head"><span class="nm">${esc(t.name)}</span>
-        ${badge(ok ? "ready" : t.required ? "missing" : "not installed", cls)}
-        ${t.required ? "" : `<span class="cli-tag">optional</span>`}
-        <span class="meta" title="${esc(t.path)}">${esc(t.path || t.command)}</span></div>
-      <div class="what">${esc(t.what)}${t.note ? " — " + esc(t.note) : ""}</div>
-      ${fix}</div>`;
+    const chip = t.path ? badge("Ready", "b-green") : t.required ? badge("Missing", "b-red") : badge("Not installed", "b-gray");
+    return `<div class="tool-row" title="${esc([t.what, t.note, t.path].filter(Boolean).map(noTicks).join("\n"))}">
+      <div class="mcp-face"><span class="nm">${esc(t.name)}</span>
+        ${t.required ? "" : `<span class="hint">optional</span>`}<span class="spacer"></span>${chip}</div>
+      <div class="what">${esc(TOOL_WHAT[t.name] || noTicks(t.what))}</div></div>`;
   }).join("");
+}
+
+// One block for everything not installed: tools that share a command (ffmpeg, ffprobe) share a line.
+// Không chắc lệnh cho OS này (vd sox trên Windows) thì chỉ đưa link trang chủ — đoán một câu lệnh sai
+// chỉ tốn thêm của người dùng một vòng thử.
+function toolFix(list) {
+  const by = new Map();
+  for (const t of list) if (!t.path) by.set(t.install || t.site, [...(by.get(t.install || t.site) || []), t]);
+  if (!by.size) return "";
+  const names = (ts) => esc(ts.map((t) => t.name).join(", "));
+  const link = (t, text) => `<a href="${esc(t.site)}" target="_blank" rel="noopener">${text}</a>`;
+  const groups = [...by.values()], known = groups.filter(([t]) => t.install);
+  return `<div class="tool-fix"><h4 class="home-h">Install</h4>
+    <dl class="dr-facts">${groups.map((ts) => `<dt>${names(ts)}</dt><dd>${
+      ts[0].install ? `<code>${esc(ts[0].install)}</code>` : link(ts[0], "How to install")}</dd>`).join("")}</dl>
+    ${known.length ? `<details class="insp-help"><summary>Other ways to install</summary><div class="tool-links">${
+      known.map((ts) => link(ts[0], names(ts))).join("")}</div></details>` : ""}</div>`;
 }
 
 function toolsMark(missing) {
@@ -2737,7 +2752,11 @@ function toolsMark(missing) {
 
 async function toolsLoad() {
   const r = await api("/api/tools");
-  $("tools-list").innerHTML = toolRows(r.tools);
+  const fix = toolFix(r.tools);
+  $("tools-sum").textContent = "Your agents edit video, sound and pictures with these programs"
+    + (fix ? "; to install one, paste its line into a terminal, then press Re-check." : ".");
+  $("tools-fix").innerHTML = fix;
+  $("tools-list").innerHTML = (fix ? `<h4 class="home-h">Programs</h4>` : "") + toolRows(r.tools);
   toolsMark(r.missing);
 }
 
@@ -2765,17 +2784,16 @@ function toast(title, text, onClick) {
 // mở từ topbar chứ không từ canvas.
 // Token đi MỘT CHIỀU: gõ vào ô rồi POST đi. Server không bao giờ trả token về (chỉ 4 ký tự
 // cuối), nên KHÔNG có chỗ nào điền ngược lại vào ô input — cố tình như vậy.
-const MCP_STATE = {
-  connected: "b-green", rejected: "b-red", unreachable: "b-amber",
-  error: "b-red", unsupported: "b-gray",
-};
+const MCP_STATE = { unreachable: ["b-amber", "Can't reach it"], error: ["b-red", "Not working"] };
+const CLI_NAME = { claude: "Claude", agy: "Gemini" };   // the names the model picker uses
+const cliNames = (clis) => clis.map((c) => CLI_NAME[c] || c).join(", ");
 let mcpStatus = {};   // name → {state, tools, detail} của lần kiểm gần nhất
 let mcpClis = [];     // CLI đang cài trên máy này — server đăng ký sẽ ghi cho tất cả
 
 let mcpBuiltins = [];  // server orchestrator tự mount: {name, path, what, url}
 
 function mcpRows(list) {
-  if (!list.length) return `<div class="hint">Nothing registered yet.</div>`;
+  if (!list.length) return `<div class="tb-empty">No servers added yet.</div>`;
   return list.map((s) => mcpRow(s)).join("");
 }
 
@@ -2784,38 +2802,48 @@ function mcpBuiltinRows(servers) {
   return mcpBuiltins.map((b) => {
     const s = servers.find((x) => x.builtin === b.name);
     if (s) return mcpRow(s, b.what);
-    return `<div class="mcp-row">
+    return `<div class="mcp-row mcp-face" data-st="mcp:${esc(b.name)}">
       <span class="nm">${esc(b.name)}</span>
-      ${badge("not connected", "b-gray")}
-      <span class="meta" title="${esc(b.url)}">${esc(b.what)}</span>
+      ${badge("Not connected", "b-gray")}
+      <span class="hint">${esc(b.what)}</span>
       <button class="primary" data-mcp-builtin="${esc(b.name)}">Connect</button>
     </div>`;
   }).join("");
 }
 
+function mcpChip(s) {
+  if (!s.checkable) return badge("Starts with the agent", "b-gray", "It runs on this computer, so there is nothing to check from here");
+  const st = mcpStatus[s.name];
+  if (!st) return badge("Checking…", "b-gray");
+  if (st.state === "connected") return badge("Connected · " + pl(st.tools, "tool"), "b-green");
+  if (st.state === "rejected") return badge(s.token_hint ? "Token refused" : "Needs a token", "b-red");
+  const [cls, text] = MCP_STATE[st.state] || MCP_STATE.error;
+  return badge(text, cls);
+}
+
 function mcpRow(s, what = "") {
   const st = mcpStatus[s.name];
-  const label = !st ? (s.checkable ? "not checked" : s.type || "unknown")
-    : st.state === "connected" ? `${st.tools} tools` : st.state;
-  const meta = [what, s.type, s.url || s.command, s.token_hint && "token " + s.token_hint]
-    .filter(Boolean).join(" · ");
-  // Một server có thể đã khai ở CLI này mà chưa ở CLI kia (đăng ký tay từ trước) — tag mờ là
+  // Một server có thể đã khai ở CLI này mà chưa ở CLI kia (đăng ký tay từ trước) — "off" là
   // "agent chạy bằng engine đó KHÔNG thấy tool này", thứ không nhìn ra được từ danh sách trơn.
   const tags = mcpClis.map((c) => {
-    const on = (s.clis || []).includes(c);
-    return `<span class="cli-tag${on ? " on" : ""}" title="${esc(c)}${
-      on ? " has it" : " does not have it — re-add to write it there"}">${esc(c)}</span>`;
+    const on = (s.clis || []).includes(c), n = esc(cliNames([c]));
+    return `<span class="cli-tag${on ? " on" : ""}" title="${n}${
+      on ? " agents can use it" : " agents cannot use it. Add it again below to give it to them"}">${on ? `✓ ${n}` : `${n} off`}</span>`;
   }).join("");
+  const facts = [["Type", s.type || "unknown"], s.url ? ["Address", s.url] : ["Command", s.command],
+                 ["Token", s.token_hint || "none"], ["Problem", st && st.detail]].filter(([, v]) => v);
   // Tên do người dùng đặt và có thể đã nằm sẵn trong file — KHÔNG nhét vào inline onclick,
   // đi qua data-attribute + listener uỷ quyền như chỗ duyệt thư mục.
-  return `<div class="mcp-row">
-    <span class="nm">${esc(s.name)}</span>
-    ${badge(label, st ? MCP_STATE[st.state] : "b-gray")}
-    <span class="meta" title="${esc(meta)}">${esc(meta)}</span>
-    <span class="cli-tags">${tags}</span>
-    ${s.checkable ? `<button class="secondary" data-mcp-check="${esc(s.name)}">Check</button>` : ""}
-    <button class="danger" data-mcp-rm="${esc(s.name)}">Remove</button>
-  </div>`;
+  return `<details class="rule mcp-row" data-st="mcp:${esc(s.name)}">
+    <summary><span class="mcp-face"><span class="nm" title="${esc(s.name)}">${esc(s.name)}</span>
+      ${mcpChip(s)}
+      <span class="hint">${esc(what)}</span>
+      <span class="cli-tags">${tags}</span></span></summary>
+    <div class="mcp-more"><dl class="dr-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+      <div class="st-acts">
+        ${s.checkable ? `<button class="secondary" data-mcp-check="${esc(s.name)}">Check</button>` : ""}
+        <button class="danger" data-mcp-rm="${esc(s.name)}">Remove</button></div></div>
+  </details>`;
 }
 
 async function mcpLoad(check) {
@@ -2823,11 +2851,11 @@ async function mcpLoad(check) {
   const list = r.servers;
   mcpClis = r.clis;
   mcpBuiltins = r.builtins || [];
-  const paint = () => {
+  const paint = () => keepOpen($("mcp-modal"), () => {   // a check must not close the row being read
     $("mcp-builtins").innerHTML = mcpBuiltinRows(list);
     $("mcp-list").innerHTML = mcpRows(list.filter((s) => !s.builtin));
-  };
-  $("mcp-clis").textContent = mcpClis.join(", ") || "none found";
+  });
+  $("mcp-clis").textContent = cliNames(mcpClis) || "none found";
   paint();
   if (!check) return list;
   // Kiểm SONG SONG khi mở modal. Không kiểm lúc boot: mỗi server tắt là một timeout, và người
@@ -2867,14 +2895,14 @@ async function mcpListClick(ev) {
       const r = await api("/api/mcp/connect", "POST", { builtin: name });
       mcpStatus[name] = r;
       await mcpLoad(false);
-      showMsg("mcp-msg", `Connected ${name} for ${r.clis.join(", ")} — agents started after this `
-        + `have its ${r.tools} tools.`, true);
+      showMsg("mcp-msg", `Connected ${name} for ${cliNames(r.clis)} — agents started after this `
+        + `have its ${pl(r.tools, "tool")}.`, true);
     } else if (btn.dataset.mcpCheck) {
       showMsg("mcp-msg", `Checking ${name}…`, true);
       const r = await api("/api/mcp/check", "POST", { name });
       mcpStatus[name] = r;
       await mcpLoad(false);
-      showMsg("mcp-msg", r.state === "connected" ? `${name}: ${r.tools} tools`
+      showMsg("mcp-msg", r.state === "connected" ? `${name}: ${pl(r.tools, "tool")}`
         : `${name}: ${r.detail || r.state}`, r.state === "connected");
     } else {
       const b = mcpBuiltins.find((x) => x.name === name);
@@ -2903,11 +2931,11 @@ function mcpForm() {
 // Thử mà KHÔNG lưu — xem server có sống và token có đúng không trước khi ghi vào cấu hình.
 async function mcpTest() {
   const f = mcpForm();
-  if (!f.url) return showMsg("mcp-msg", "URL is required.", false);
+  if (!f.url) return showMsg("mcp-msg", "Address is required.", false);
   showMsg("mcp-msg", "Testing…", true);
   try {
     const r = await api("/api/mcp/check", "POST", { url: f.url, token: f.token });
-    showMsg("mcp-msg", r.state === "connected" ? `Reachable — ${r.tools} tools. Not saved yet.`
+    showMsg("mcp-msg", r.state === "connected" ? `It works — ${pl(r.tools, "tool")}. Not saved yet.`
       : (r.detail || r.state), r.state === "connected");
   } catch (e) { showMsg("mcp-msg", mcpErr(e), false); }
 }
@@ -2915,7 +2943,7 @@ window.mcpTest = mcpTest;
 
 async function mcpAdd() {
   const f = mcpForm();
-  if (!f.name || !f.url) return showMsg("mcp-msg", "Name and URL are required.", false);
+  if (!f.name || !f.url) return showMsg("mcp-msg", "Name and address are required.", false);
   showMsg("mcp-msg", "Connecting…", true);
   try {
     const r = await api("/api/mcp/connect", "POST", f);
@@ -2923,7 +2951,7 @@ async function mcpAdd() {
     $("mcp-name").value = ""; $("mcp-url").value = "";
     $("mcp-token").value = "";   // xong việc là bỏ khỏi DOM, đừng để nằm lại trong form
     await mcpLoad(false);
-    showMsg("mcp-msg", `Added ${r.name} — ${r.tools} tools, written for ${r.clis.join(", ")}. `
+    showMsg("mcp-msg", `Added ${r.name} — ${pl(r.tools, "tool")}, for ${cliNames(r.clis)}. `
       + `New agents pick it up automatically.`, true);
   } catch (e) { showMsg("mcp-msg", mcpErr(e), false); }
 }
@@ -2984,32 +3012,45 @@ function perfPaint(d, page) {
   const termRam = terms.reduce((a, p) => a + p.ram, 0);
   const tips = [];
   if (sy.ram_used / sy.ram_total > 0.85)
-    tips.push(["red", `Memory is almost full (${fmtMB(sy.ram_used)} of ${fmtMB(sy.ram_total)}). Close agent terminals you are not using, or other apps.`]);
-  if (sy.cpu > 85) tips.push(["red", `The computer is very busy (CPU ${Math.round(sy.cpu)}%).`]);
+    tips.push(["red", "Memory is almost full. Close agent terminals you are not using, or other apps."]);
+  if (sy.cpu > 85) tips.push(["red", "The computer is very busy."]);
   if (terms.length >= 5)
-    tips.push(["amber", `${terms.length} agent terminals are open and use ${fmtMB(termRam)}. Each one is a whole Claude or agy app — close the ones you are not using.`]);
+    tips.push(["amber", "Many agent terminals are open. Each one is a whole Claude or Gemini app: close the ones you are not using."]);
   if (sv.lag_ms > 250)
-    tips.push(["amber", `Donezo froze for ${sv.lag_ms} ms in the last minute — terminals and the dashboard stutter while it does.`]);
+    tips.push(["amber", "Donezo froze for a moment in the last minute. Terminals and the dashboard stutter while it does."]);
   if (d.zombies)
-    tips.push(["amber", `${d.zombies} finished processes were never cleaned up. Restart Donezo to clear them.`]);
-  if (page.refreshes > 30) tips.push(["amber", `This page redrew ${page.refreshes} times in the last minute.`]);
-  if (page.heap > 800 * 1048576) tips.push(["amber", `This page uses ${fmtMB(page.heap)} of memory. Reload it to free it.`]);
+    tips.push(["amber", `${d.zombies} finished process${d.zombies === 1 ? " was" : "es were"} never cleaned up. Restart Donezo to clear ${d.zombies === 1 ? "it" : "them"}.`]);
+  if (page.refreshes > 30) tips.push(["amber", "This page is redrawing more often than it should."]);
+  if (page.heap > 800 * 1048576) tips.push(["amber", "This page uses a lot of memory. Reload it to free it."]);
   if (!tips.length) tips.push(["green", "Everything looks fine."]);
-  const label = { red: "high", amber: "check", green: "ok" };
-  $("perf-tips").innerHTML = tips.map(([c, t]) => `<div>${badge(label[c], "b-" + c)} ${esc(t)}</div>`).join("");
-  $("perf-sum").innerHTML = `
-    <div><b>Computer</b> CPU ${Math.round(sy.cpu)}% · memory ${fmtMB(sy.ram_used)} of ${fmtMB(sy.ram_total)}</div>
-    <div><b>Donezo</b> CPU ${sv.cpu}% · ${fmtMB(sv.ram)} · running ${fmtAge(sv.uptime)} ·
-      longest freeze in the last minute ${sv.lag_ms} ms</div>
-    <div><b>This page</b> ${page.refreshes} redraws in the last minute · ${page.terms} terminals${
-      page.heap ? " · " + fmtMB(page.heap) + " browser memory" : ""}</div>`;
+  const label = { red: "HIGH", amber: "CHECK", green: "OK" };
+  // The tips say what to do, the lines below hold the numbers: each fact once. homePaint: repainting every
+  // 2 s must not take the focus from a name or make a screen reader repeat the tips.
+  homePaint("perf-tips", tips.map(([c, t]) => `<div>${badge(label[c], "b-" + c)}<span>${esc(t)}</span></div>`).join(""));
+  homePaint("perf-sum", [
+    ["Computer", `CPU ${Math.round(sy.cpu)}% · memory ${fmtMB(sy.ram_used)} of ${fmtMB(sy.ram_total)}`],
+    ["Donezo", `CPU ${sv.cpu}% · memory ${fmtMB(sv.ram)} · running for ${fmtAge(sv.uptime)} · longest freeze in the last minute ${sv.lag_ms} ms`],
+    ["Agents", terms.length ? `${pl(terms.length, "terminal")} open · memory ${fmtMB(termRam)}` : "no terminals open"],
+  ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(""));
+  $("perf-page").textContent = `This page: ${pl(page.refreshes, "redraw")} in the last minute · ${pl(page.terms, "terminal")}${
+    page.heap ? " · " + fmtMB(page.heap) + " browser memory" : ""}`;
   const KIND = { terminal: "Terminal", run: "Run", editor: "Editor", other: "Other" };
-  $("perf-rows").innerHTML = d.processes.map((p) => `<tr>
-      <td>${esc(p.agent || p.name)}${p.workspace ? ` <span class="hint">${esc(p.workspace)}</span>` : ""}</td>
+  homePaint("perf-rows", d.processes.map((p) => `<tr data-st="perf:${p.pid}:${esc(p.session)}">
+      <td>${p.session ? `<button class="set-link" data-sid="${esc(p.session)}" onclick="perfAgent(this.dataset.sid)" title="Open this agent">${
+        esc(p.agent || p.name)}</button>` : esc(p.agent || p.name)}${p.workspace ? ` <span class="hint">${esc(p.workspace)}</span>` : ""}</td>
       <td title="${p.processes} process${p.processes === 1 ? "" : "es"}">${KIND[p.kind] || esc(p.kind)}</td>
       <td>${p.cpu}%</td><td>${fmtMB(p.ram)}</td><td>${fmtAge(p.age)}</td></tr>`).join("")
-    || `<tr><td colspan="5" class="hint">No agent is running anything right now.</td></tr>`;
+    || `<tr><td colspan="5" class="hint">No agent is running anything right now.</td></tr>`);
 }
+
+// Every agent of a workspace is in HOME; the one that is in none is the librarian.
+async function perfAgent(sid) {
+  const find = () => HOME.sessions.find((x) => x.id === sid);
+  if (!find()) await refreshAll();
+  const s = find();
+  if (s) palFocusAgent(s); else openPage("librarian");
+}
+window.perfAgent = perfAgent;
 
 // ── Unregistered agents (Tools) ──────────────────────────────────────────────
 // Unregister chỉ gỡ card; runs, signals và transcript còn nằm lại. Xoá hẳn CHỈ ở đây, không gộp
@@ -3027,21 +3068,25 @@ async function unregLoad() {
   catch (e) { return showMsg("unreg-msg", mcpErr(e), false); }
   $("unreg-msg").textContent = "";
   $("unreg-all").hidden = unregFree().length < 2;
+  $("unreg-about").hidden = $("unreg-head").hidden = !unregRows.length;
   // Nút gọi theo VỊ TRÍ dòng, không nhét id vào onclick: id lấy từ DB, esc() không chặn dấu '.
   $("unreg-rows").innerHTML = unregRows.map((r, i) => {
     const ws = r.workspace || (r.workspace_id === "default" ? "Default" : "deleted workspace");
-    const keep = r.in_use.length ? `used by ${r.in_use.join(", ")}` : r.running ? "running" : "";
+    const keep = r.in_use.length ? `Used by ${r.in_use.join(", ")}` : r.running ? "Running" : "";
+    const when = ago(r.last), name = unregName(r);
     return `<tr>
-      <td><b>${esc(unregName(r))}</b> <span class="hint">${esc(ws)}${r.cwd ? " · " + esc(r.cwd) : ""}</span>
+      <td><b title="${esc(name)}">${esc(name)}</b>
+        <div class="unreg-at"><span class="hint" title="${esc(ws)}">${esc(ws)}</span>${
+          r.cwd ? `<span class="hint" title="${esc(r.cwd)}">${ic("folder", "sm")} ${esc(lastDir(r.cwd))}</span>` : ""}</div>
         <div class="hint" title="${esc(r.preview)}">${esc(r.preview || "—")}</div></td>
-      <td>${esc(shortDateTime(r.last).slice(0, 16))}</td>
+      <td><span title="${esc(shortDateTime(r.last).slice(0, 16))}">${!r.last ? "—" : when === "now" ? "just now" : when + " ago"}</span></td>
       <td>${r.runs}</td>
       <td>${r.transcripts ? fmtSize(r.bytes) : "none"}</td>
-      <td>${keep ? badge(esc(keep), "b-gray", keep === "running" ? "Wait for its run to finish"
-                         : "Switch that card to another session first")
-                 : `<button class="icon-btn danger" title="Delete for good" onclick="unregDelete(${i})"
+      <td>${keep ? badge(esc(keep), "b-gray", keep === "Running" ? "Wait for its run to finish"
+                         : keep + ". Switch that card to another session first")
+                 : `<button class="icon-btn danger" title="Delete for good" aria-label="Delete ${esc(name)} for good" onclick="unregDelete(${i})"
                      >${ic("trash", "sm")}</button>`}</td></tr>`;
-  }).join("") || `<tr><td colspan="5" class="hint">Nothing left behind.</td></tr>`;
+  }).join("") || `<tr><td colspan="5"><div class="tb-empty">No removed agents.</div></td></tr>`;
 }
 
 // i bỏ trống = Delete all (trừ dòng đang được dùng — server cũng từ chối chúng).
