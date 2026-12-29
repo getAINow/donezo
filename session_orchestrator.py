@@ -83,8 +83,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 
 # ── MỘT module, KHÔNG hai bản ────────────────────────────────────────────────
-# Chạy bằng `python session_orchestrator.py serve` (và cả binary PyInstaller, entry cũng là
-# file này) thì module này mang tên '__main__'. signal_mcp lại `import session_orchestrator`
+# Chạy bằng `python session_orchestrator.py serve` thì module này mang tên '__main__'. signal_mcp lại `import session_orchestrator`
 # → Python KHÔNG thấy tên đó trong sys.modules nên nạp lại FILE LẦN HAI thành một module
 # khác, với bộ biến toàn cục RIÊNG. Hậu quả đã đo được: người dùng gõ terminal nhúng ghi mốc
 # vào _round_at của bản '__main__', còn send_signal qua MCP đọc _round_at của bản import —
@@ -95,18 +94,8 @@ if __name__ == "__main__":
 
 
 # ── .env loader (stdlib, không thêm dep) ─────────────────────────────────────
-# ── Đường dẫn: chạy từ source hay từ BẢN ĐÓNG GÓI (PyInstaller) đều đúng ──────
-# Hai thư mục KHÁC NHAU khi đóng gói, lẫn là hỏng âm thầm:
-#   _bundle_dir: tài nguyên đi kèm (static/, template skill) — PyInstaller giải nén vào 1 thư mục
-#                TẠM (sys._MEIPASS) rồi XOÁ lúc thoát. Chỉ đọc, đừng ghi gì vào đây.
-#   _app_dir   : nơi NGƯỜI DÙNG để file của họ (.env, skill tự viết) — cạnh file thực thi, còn
-#                nguyên giữa các lần chạy.
-def _bundle_dir():
-    return Path(getattr(sys, "_MEIPASS", None) or Path(__file__).parent)
-
-
 def _app_dir():
-    return Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
+    return Path(__file__).parent
 
 
 # Đọc file .env cạnh chương trình NẾU có, chạy TRƯỚC mọi os.environ.get bên dưới.
@@ -2436,9 +2425,7 @@ def nvim_install():
 
 
 def _editor_root():
-    # shortcut: bản onefile (Linux) giải nén vào thư mục tạm và xoá lúc thoát, nên nvim sống qua
-    # restart trong tmux mất config. Linux chạy từ source; đóng gói Linux thì cần copy ra DB_DIR.
-    return _bundle_dir() / "editor"
+    return _app_dir() / "editor"
 
 
 def _tmux():
@@ -3136,13 +3123,11 @@ def inject_prompt(target, message, from_role="", expects_reply=1):
 # Template vai nằm ở templates/roles, KHÔNG ở .claude/skills: thư mục đó là chỗ Claude Code nạp
 # skill cho CHÍNH repo này — template để ở đó thì ai mở repo bằng Claude Code cũng dính một skill
 # tên "<ROLE_NAME>" đòi kích hoạt với mọi tin nhắn.
-# Thứ tự tra (cái đầu có tên đó thắng): thư mục CẠNH CHƯƠNG TRÌNH (người dùng bản đóng gói tự thêm
-# vai), rồi .claude/skills cạnh chương trình (chỗ cũ — vai tự thêm trước đây vẫn hiện), rồi bộ đi
-# kèm. Chạy từ source thì đường đầu và cuối là một.
+# Thứ tự tra (cái đầu có tên đó thắng): templates/roles cạnh chương trình (bộ đi kèm và vai
+# người dùng tự thêm), rồi .claude/skills cạnh chương trình (chỗ cũ — vai tự thêm trước đây vẫn hiện).
 TEMPLATES_DIRS = tuple(dict.fromkeys(
-    d for d in (_app_dir() / "templates" / "roles", _app_dir() / ".claude" / "skills",
-                _bundle_dir() / "templates" / "roles") if d.is_dir()))
-TEMPLATES_DIR = TEMPLATES_DIRS[0] if TEMPLATES_DIRS else _bundle_dir() / "templates" / "roles"
+    d for d in (_app_dir() / "templates" / "roles", _app_dir() / ".claude" / "skills") if d.is_dir()))
+TEMPLATES_DIR = TEMPLATES_DIRS[0] if TEMPLATES_DIRS else _app_dir() / "templates" / "roles"
 
 
 def _safe_template_name(name):
@@ -5760,8 +5745,8 @@ def build_app():
     signal_app = signal_mcp.mcp.streamable_http_app()
 
     async def health(request: Request):
-        # embedded_terminal: CI Windows kiểm tra cờ này để bắt trường hợp pywinpty không được
-        # đóng gói vào binary — lỗi đó chỉ lộ ra khi user bấm 💻, quá muộn.
+        # embedded_terminal: thiếu pywinpty trên Windows thì thấy ngay ở đây, không đợi tới khi user
+        # bấm 💻.
         _pty, _pty_why = pty_backend()
         return JSONResponse({"status": "ok", "server": "Session-Orchestrator",
                              "dry_run": DRY_RUN, "now": _now(),
@@ -7434,7 +7419,7 @@ def build_app():
     routes[-2:-2] = team.routes()
 
     # Dashboard (Phase C): serve static UI at "/" (must be last — catches the rest).
-    static_dir = _bundle_dir() / "static" / "orchestrator"
+    static_dir = _app_dir() / "static" / "orchestrator"
     if static_dir.exists():
         class NoCacheStatic(StaticFiles):
             """Dashboard tĩnh KHÔNG được cache cứng: mỗi workspace mở bằng một URL riêng
@@ -7501,7 +7486,6 @@ def serve():
     if _port_taken():
         msg = _port_taken_message()
         print(msg, file=sys.stderr)
-        _keep_console_open("")
         sys.exit(1)
     import uvicorn
     # Nếu server được start từ TRONG một session Claude Code (vd agent restart hộ), env mang
@@ -7592,26 +7576,8 @@ def main():
         _print(list_runs()[0])
 
 
-def _keep_console_open(err):
-    """Double-click trên Windows: tiến trình chết là cửa sổ console đóng ngay, người dùng không
-    đọc được lỗi (cổng bận, thiếu quyền…). Giữ cửa sổ lại cho tới khi họ bấm Enter.
-
-    CHỈ khi: binary đóng gói + Windows + chạy KHÔNG tham số (double-click). Chạy từ terminal có
-    gõ lệnh thì đừng chặn — script/CI sẽ treo."""
-    if not (getattr(sys, "frozen", False) and os.name == "nt" and len(sys.argv) == 1):
-        return
-    print(f"\n{err}", file=sys.stderr)
-    try:
-        input("\nNhấn Enter để đóng cửa sổ…")
-    except (EOFError, KeyboardInterrupt):
-        pass
-
-
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
         pass
-    except Exception as e:  # noqa: BLE001 — chỉ để KỊP HIỆN lỗi trước khi console đóng
-        _keep_console_open(f"LỖI: {e}")
-        raise

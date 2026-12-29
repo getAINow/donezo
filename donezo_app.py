@@ -24,11 +24,9 @@ import psutil
 
 import session_orchestrator as so   # loads .env, so host, port and data folder are the server's own
 
-FROZEN = getattr(sys, "frozen", False)
-SELF = [sys.executable] if FROZEN else [sys.executable, str(Path(__file__).resolve())]
+SELF = [sys.executable, str(Path(__file__).resolve())]
 # -u: the log must show the server's lines as they happen, not when a buffer fills.
-SERVE = [sys.executable, "serve"] if FROZEN else [
-    sys.executable, "-u", str(Path(so.__file__).resolve()), "serve"]
+SERVE = [sys.executable, "-u", str(Path(so.__file__).resolve()), "serve"]
 START_TIMEOUT = 60
 STOP_TIMEOUT = 30
 
@@ -323,7 +321,7 @@ def main(show=show_window, browse=webbrowser.open, error=show_error):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--probe"]:
         probe()
-    elif sys.argv[1:]:      # `donezo_app serve` in the packaged app is the server itself
+    elif sys.argv[1:]:      # `donezo_app.py serve` is the server itself
         so.main()
     else:
         sys.exit(main())
