@@ -380,7 +380,7 @@ window.deleteGroup = deleteGroup;
 // Chuyển workspace sang group khác. Không đụng gì ngoài cái nhãn.
 async function moveWsGroup(wid, gid) {
   try { await api(`/api/workspaces/${encodeURIComponent(wid)}/group`, "POST", { group_id: gid }); }
-  catch (e) { alert("Could not move that workspace: " + (e.message || e)); }
+  catch (e) { alert("Could not move that workspace: " + (e.message || e)); homeHtml = {}; }
   await refreshAll();
 }
 window.moveWsGroup = moveWsGroup;
@@ -394,11 +394,6 @@ function openGroup(gid) {
 }
 window.openGroup = openGroup;
 
-// Nút "+" ở Home: tầng nào thì thêm thứ của tầng đó.
-function homeNew() { return CURGROUP ? newWorkspace() : newGroup(); }
-window.homeNew = homeNew;
-
-const groupName = (gid) => (GROUPS.find((g) => g.id === gid) || {}).name || gid;
 // Workspace của MỘT group. Chưa chọn group ("") thì rỗng — đang xem danh sách group thì thanh
 // tab chỉ còn cái đang mở dở, chứ không phải toàn bộ máy (renderShellTabs cộng phần đó vào).
 const wsOfGroup = (gid) => (gid ? WORKSPACES.filter((w) => w.group_id === gid) : []);
@@ -427,6 +422,7 @@ async function newWorkspace(gid = CURGROUP) {
     await refreshAll();               // grid phải có card mới trước khi mở nó thành tab
     selectWorkspace(w.id);
     alert(`Created workspace '${w.name}'\nid: ${w.id}\nfolder: ${w.root_dir}`);
+    return w;
   } catch (e) { console.error(e); alert("Could not create workspace: " + e); }
 }
 window.newWorkspace = newWorkspace;
@@ -453,78 +449,117 @@ function renderWorkspaces(list) {
   renderPanes();
 }
 
+// Writes a part of Home only when it changed, so a refresh never closes an open menu or moves the focus.
+let homeHtml = {};
+function homePaint(id, html) {
+  if (homeHtml[id] === html) return;
+  homeHtml[id] = html;
+  keepOpen($(id), () => { $(id).innerHTML = html; });
+}
+
 // Home: chưa chọn group thì MỌI group (tiêu đề → card workspace), chọn rồi thì chỉ group đó.
+// Only one group to show: its name is the section heading, no second row repeats it.
 function renderHome() {
-  const inGroup = !!CURGROUP && GROUPS.some((g) => g.id === CURGROUP);
-  $("grp-back").hidden = !inGroup;
-  $("home-title").textContent = inGroup ? groupName(CURGROUP) : "Workspaces";
-  $("home-new-lbl").textContent = inGroup ? "New workspace" : "New group";
-  $("ws-grid-empty").hidden = GROUPS.length > 0;
-  $("ws-grid").innerHTML = (inGroup ? GROUPS.filter((g) => g.id === CURGROUP) : GROUPS)
-    .map(groupCardHtml).join("");
+  const cur = GROUPS.length > 1 && GROUPS.find((g) => g.id === CURGROUP);
+  const solo = cur || (GROUPS.length === 1 ? GROUPS[0] : null);
+  const fresh = GROUPS.length === 1 && !WORKSPACES.length && !HOME.sessions.length;
+  $("home-empty").hidden = !fresh;
+  $("home-cols").hidden = fresh;
+  homePaint("home-ws", `<div class="sec-head" data-st="home-head">
+      ${cur ? `<button class="secondary" onclick="openGroup('')">${ic("back", "sm")} All groups</button>` : ""}
+      <h2 class="home-h">${solo ? esc(solo.name) : "Workspaces"}</h2>
+      <span class="grp-n">${solo ? wsOfGroup(solo.id).length : WORKSPACES.length}</span>
+      <div class="spacer"></div>
+      ${cur ? "" : `<button class="secondary" onclick="newGroup()">${ic("plus", "sm")} New group</button>`}
+      ${solo ? groupActs(solo) : ""}
+    </div>` + (solo ? groupGrid(solo) : GROUPS.map(groupHtml).join("")));
   renderInbox();
   renderWorking();
 }
 
-function groupCardHtml(g) {
-  // Đếm từ WORKSPACES chứ không dùng g.workspaces của server: server đếm MỌI hàng, còn
-  // /api/workspaces giấu workspace 'default' lúc nó rỗng. Lấy hai nguồn khác nhau là card ghi
-  // "3 workspaces" mà mở ra chỉ thấy 2.
-  const list = wsOfGroup(g.id), n = list.length;
+function groupHtml(g) {
   return `<div class="grp-sec">
-    <div class="grp-h">
+    <div class="grp-h" data-st="${esc(g.id)}">
       <button class="grp-name" onclick="openGroup('${esc(g.id)}')" title="Show only this group"
         >${esc(g.name)}</button>
-      <span class="grp-n">· ${n} workspace${n === 1 ? "" : "s"}</span>
-      <button class="icon-btn" title="Rename this group"
-        onclick="renameGroup('${esc(g.id)}','${esc(g.name)}')">${ic("edit", "sm")}</button>
-      ${g.id === "grp_default" ? "" : `<button class="icon-btn danger"
-        title="Delete the group — its workspaces move back to the default group"
-        onclick="deleteGroup('${esc(g.id)}','${esc(g.name)}',${n})">${ic("trash", "sm")}</button>`}
+      <span class="grp-n">${wsOfGroup(g.id).length}</span>
+      <div class="spacer"></div>
+      ${groupActs(g)}
     </div>
-    <div class="ws-grid">${list.map(wsCardHtml).join("")}
-      <button class="ws-new" onclick="newWorkspace('${esc(g.id)}')">${ic("plus", "sm")} New workspace</button>
-    </div>
+    ${groupGrid(g)}
   </div>`;
 }
+
+const groupGrid = (g) => {
+  const list = wsOfGroup(g.id);
+  return list.length ? `<div class="ws-grid">${list.map(wsCardHtml).join("")}</div>`
+    : `<div class="tb-empty">No workspaces yet</div>`;
+};
+
+// Đếm từ WORKSPACES chứ không dùng g.workspaces của server: server đếm MỌI hàng, còn
+// /api/workspaces giấu workspace 'default' lúc nó rỗng.
+const groupActs = (g) => `<button class="secondary" onclick="newWorkspace('${esc(g.id)}')">${ic("plus", "sm")} New workspace</button>`
+  + moreMenu(g.name, `<button onclick="renameGroup('${esc(g.id)}','${esc(g.name)}')">${ic("edit", "sm")} Rename</button>
+    ${g.id === "grp_default" ? "" : `<button class="danger" title="Delete the group — its workspaces move back to the default group"
+      onclick="deleteGroup('${esc(g.id)}','${esc(g.name)}',${wsOfGroup(g.id).length})">${ic("trash", "sm")} Delete</button>`}`);
+
+// The quiet "more" control: a native <details>, so Tab and Enter work. It sits on a clickable card,
+// so its clicks must not reach the card. Clicking elsewhere, an action or Escape closes it.
+const moreMenu = (name, items) => `<details class="more" onclick="event.stopPropagation()">
+    <summary class="icon-btn" title="More" aria-label="More actions for ${esc(name)}">${ic("more")}</summary>
+    <div class="more-pop">${items}</div></details>`;
+document.addEventListener("click", (e) => {
+  for (const m of document.querySelectorAll(".more[open]"))
+    if (!m.contains(e.target) || e.target.closest(".more-pop button")) m.open = false;
+}, { capture: true });
+document.addEventListener("keydown", (e) => {
+  const m = e.key === "Escape" && document.querySelector(".more[open]");
+  if (m) { m.open = false; m.querySelector("summary").focus(); }
+});
 
 // Số agent đang chạy trong một workspace — card Home và luật thay pane dùng chung một định nghĩa.
 const runningIn = (wsId) => HOME.sessions.filter((s) => s.workspace_id === wsId && s.status === "running").length;
 
-// Card workspace: click = mở thành tab. Ô chọn group phải CHẶN click nổi lên card, không thì
-// mỗi lần bấm vào nó là mở luôn workspace.
+// Folder names a person recognises: the workspace's folder and its agents' project folders. The folder
+// Donezo makes itself is named after the internal id (ws_…), so that one is only in the tooltip.
+const lastDir = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+const wsFolders = (w, agents) => [...new Set([w.root_dir, ...agents.map((s) => s.cwd)])]
+  .filter((p) => p && !lastDir(p).startsWith("ws_"));
+
+// Card workspace: click = mở thành tab.
 function wsCardHtml(w) {
-  const open = OPEN.includes(w.id);
-  const mine = HOME.sessions.filter((s) => s.workspace_id === w.id);
-  const need = needsYou(HOME.signals);
-  const nNeed = homeInbox().filter((i) => i.ws === w.id).length;
-  const nRun = runningIn(w.id);
-  const st = nNeed ? `<span class="ws-st need">needs you</span>`
-    : nRun ? `<span class="ws-st run">${nRun} running</span>` : `<span class="ws-st">idle</span>`;
+  const open = OPEN.includes(w.id), name = w.name || w.id;
   // Chip = agent người dùng tạo; sub-agent/verifier của đội nằm ở tab Team, chen vào đây là rối.
-  const chips = mine.filter((s) => !s.team).map((s) => {
+  const agents = HOME.sessions.filter((s) => s.workspace_id === w.id && !s.team);
+  const need = needsYou(HOME.signals);
+  // A message waits until it is answered, whatever its day: the chips count it, so the card does too.
+  const nNeed = homeRows().filter((r) => r.ws === w.id && (r.sg || isToday(rowTime(r), HOME.now))).length;
+  const nRun = runningIn(w.id);
+  const st = (w.status !== "active" ? badge(esc(w.status), "b-amber") : "")
+    + (nNeed ? `<span class="ws-st need">needs you</span>` : "")
+    + (nRun ? `<span class="ws-st run">${nRun} running</span>` : "");
+  const chips = agents.map((s) => {
     const cls = need.has(s.id) ? " need" : s.status === "running" ? " run" : "";
     return `<span class="chip${cls}" title="${esc(s.name)} — ${esc(need.has(s.id) ? "needs you" : s.status)}"
       >${esc(s.name)}</span>`;
   }).join("") || `<span class="side-empty">No agents yet</span>`;
-  const move = GROUPS.length < 2 ? "" : `<select class="mini ws-grp" title="Move to another group"
-      onclick="event.stopPropagation()" onchange="moveWsGroup('${esc(w.id)}', this.value)">${
+  const dirs = wsFolders(w, agents);
+  const move = GROUPS.length < 2 ? "" : `<label>Move to <select class="mini"
+      onchange="this.closest('details').open = false; moveWsGroup('${esc(w.id)}', this.value)">${
     GROUPS.map((g) => `<option value="${esc(g.id)}"${g.id === w.group_id ? " selected" : ""}
-      >${esc(g.name)}</option>`).join("")}</select>`;
-  return `<div class="ws-card${open ? " open" : ""}" onclick="selectWorkspace('${esc(w.id)}')"
-      title="${esc(w.name || w.id)}${open ? " — open" : ""}">
-    <div class="ws-top"><b>${esc(w.name || w.id)}</b>${w.status !== "active" ? badge(w.status, "b-amber") : ""}${st}</div>
-    ${w.root_dir ? `<div class="ws-root" title="${esc(w.root_dir)}">${esc(w.root_dir)}</div>` : ""}
-    <div class="chips">${chips}</div>
-    <div class="ws-acts"><span class="ws-id">${esc(w.id)}</span>
-      <button class="icon-btn" title="Rename this workspace"
-        onclick="event.stopPropagation();renameWs('${esc(w.id)}')"
-        >${ic("edit", "sm")}</button>
-      ${w.id === "default" ? "" : `<button class="icon-btn danger"
+      >${esc(g.name)}</option>`).join("")}</select></label>`;
+  return `<div class="ws-card${open ? " open" : ""}" data-st="${esc(w.id)}" onclick="selectWorkspace('${esc(w.id)}')"
+      title="${esc(name)}${open ? " — open" : ""}${w.root_dir ? "\n" + esc(w.root_dir) : ""}">
+    <div class="ws-top"><b>${esc(name)}</b>
+      ${moreMenu(name, `<button onclick="renameWs('${esc(w.id)}')">${ic("edit", "sm")} Rename</button>
+      ${move}
+      ${w.id === "default" ? "" : `<button class="danger"
         title="Unregister every agent in this workspace, then delete the empty workspace"
-        onclick="event.stopPropagation();deleteWs('${esc(w.id)}','${esc(w.name || w.id)}',${w.sessions})"
-        >${ic("trash", "sm")}</button>`}
-      ${move}</div>
+        onclick="deleteWs('${esc(w.id)}','${esc(name)}',${w.sessions})">${ic("trash", "sm")} Delete</button>`}`)}</div>
+    ${st || agents.length ? `<div class="ws-sts">${st || `<span class="ws-st">idle</span>`}</div>` : ""}
+    ${dirs.length ? `<div class="ws-root" title="${esc(dirs.join("\n"))}">${ic("folder", "sm")} ${
+      esc([...new Set(dirs.map(lastDir))].join(", "))}</div>` : ""}
+    <div class="chips">${chips}</div>
   </div>`;
 }
 
@@ -559,30 +594,41 @@ const nameOf = (ref) => (HOME.sessions.find((x) => x.id === ref || x.name === re
 
 window.toggleOlder = () => { INBOX_OLDER = !INBOX_OLDER; renderInbox(); };
 
+// Rows whose long text the user opened; anything short is always shown in full.
+const INBOX_OPEN = new Set();
+window.inboxText = (id) => {
+  if (!INBOX_OPEN.delete(id)) INBOX_OPEN.add(id);
+  renderInbox();
+  // The class lands on this one click only, so a refresh does not replay the motion.
+  document.querySelector(`.inbox-item[data-st="${CSS.escape(id)}"] .inbox-msg`).classList.add("swap");
+};
+
+function inboxRow({ ws, sg, t }) {
+  const id = sg ? "sig-" + sg.id : t.id;
+  const [lead, text] = sg ? [`${nameOf(sg.from_session)} → ${nameOf(sg.to_session)}:`, sg.message || ""]
+    : [(t.title || t.id) + (t.reason ? ":" : ""), t.reason || ""];
+  // Over three lines on any window wider than a phone; shorter text is not cut at all.
+  const long = text.length > 280 || text.split("\n").length > 4, open = INBOX_OPEN.has(id);
+  const acts = sg ? `<button class="secondary" onclick="act('/api/signals/${sg.id}/deny')">Deny</button>
+      <button class="primary" onclick="act('/api/signals/${sg.id}/approve')">Approve</button>`
+    : (t.kind === "reflect" ? "" : `<button class="secondary" onclick="openTeam('${esc(ws)}')">Open in Team</button>`)
+      // Có worktree thì discard xoá cả nhánh: việc đó chỉ làm từ card, nơi có Diff để xem trước.
+      + (!t.worktree ? `<button class="secondary" onclick="act('/api/team/subtasks/${esc(t.id)}/discard')">Dismiss</button>` : "");
+  return `<div class="inbox-item${sg ? "" : " fail"}" data-st="${esc(id)}">${ic(sg ? "bell" : "x")}
+    <div class="inbox-txt"><div class="inbox-t">${sg ? "Approve a message" : inboxTitle(t)}
+        <span class="inbox-m">${esc(wsLabel(ws))} · ${ago(rowTime({ sg, t }))}</span></div>
+      <div class="inbox-msg${long && !open ? " cut" : ""}"><b>${esc(lead)}</b> ${esc(text)}</div>
+      ${long ? `<div class="st-acts"><button class="st-sec" aria-expanded="${open}" onclick="inboxText('${esc(id)}')">${
+        open ? "Show less" : "Show all"}</button></div>` : ""}</div>
+    <div class="st-acts">${acts}</div></div>`;
+}
+
 function renderInbox() {
   const items = homeInbox(), older = homeOlder();
-  const row = ({ ws, sg, t }) => {
-    const meta = `<span class="inbox-m">· ${esc(wsLabel(ws))} · ${ago(sg ? sg.created_at : t.ended_at || t.updated_at)}</span>`;
-    if (sg) return `<div class="inbox-item" data-sig="${sg.id}">${ic("bell")}
-      <div class="inbox-txt"><div class="inbox-t">Approve a message</div>
-        <div class="inbox-d"><span class="inbox-msg" title="${esc(sg.message)}"><b>${esc(nameOf(sg.from_session))} →
-          ${esc(nameOf(sg.to_session))}:</b> ${esc(sg.message)}</span>${meta}</div></div>
-      <div class="inbox-acts">
-        <button class="secondary" onclick="act('/api/signals/${sg.id}/deny')">Deny</button>
-        <button class="attn-ok" onclick="act('/api/signals/${sg.id}/approve')">Approve</button></div></div>`;
-    const failed = t.status === "failed";
-    return `<div class="inbox-item${failed ? " fail" : ""}">${ic(failed ? "x" : "refresh")}
-      <div class="inbox-txt"><div class="inbox-t">${inboxTitle(t)}</div>
-        <div class="inbox-d"><span class="inbox-msg" title="${esc(t.reason)}">“${esc(t.title || t.id)}”${
-          t.reason ? " — " + esc(t.reason) : ""}</span>${meta}</div></div>
-      <div class="inbox-acts">${t.kind === "reflect" ? "" : `<button class="secondary" onclick="openTeam('${esc(ws)}')">Open in Team</button>`}${
-        // Có worktree thì discard xoá cả nhánh: việc đó chỉ làm từ card, nơi có Diff để xem trước.
-        failed && !t.worktree ? `<button class="secondary" onclick="act('/api/team/subtasks/${esc(t.id)}/discard')">Dismiss</button>` : ""}</div></div>`;
-  };
   const shown = INBOX_OLDER ? [...items, ...older] : items;
-  $("inbox").innerHTML = (shown.map(row).join("") || `<div class="inbox-calm">Nothing needs you right now.</div>`)
-    + (older.length ? `<div class="more-row"><button class="more-btn" onclick="toggleOlder()">${
-      INBOX_OLDER ? "Hide older" : `Show older (${older.length})`}</button></div>` : "");
+  homePaint("inbox", (shown.map(inboxRow).join("") || `<div class="tb-empty">Nothing needs you right now.</div>`)
+    + (older.length ? `<button class="secondary" onclick="toggleOlder()">${
+      INBOX_OLDER ? "Hide older" : `Show older (${older.length})`}</button>` : ""));
 
   const n = items.length;
   $("home-badge").hidden = !n;
@@ -590,18 +636,27 @@ function renderInbox() {
   const run = HOME.sessions.filter((s) => s.status === "running");
   const k = new Set(run.map((s) => s.workspace_id)).size;
   const pl = (x, w) => `${x} ${w}${x === 1 ? "" : "s"}`;
-  $("home-sum").innerHTML = (n ? `<span class="need">${pl(n, "thing")} need${n === 1 ? "s" : ""} you</span>`
-    : "Nothing needs you") + ` · ${pl(run.length, "agent")} working in ${pl(k, "workspace")}`;
+  // Only what there is: the boxes below already say when there is nothing.
+  $("home-sum").innerHTML = [n && `<span class="need">${pl(n, "thing")} need${n === 1 ? "s" : ""} you</span>`,
+    run.length && `${pl(run.length, "agent")} working in ${pl(k, "workspace")}`].filter(Boolean).join(" · ");
+}
+
+// A team session is named sub-<hex>-…: show its task, as the Team tab does. A workflow role has no
+// sub-task of its own, so it shows the role.
+function workName(s) {
+  if (!s.team) return s.name;
+  const t = HOME.subtasks.find((x) => x.session_id === s.id || x.verifier_id === s.id);
+  return (t && (t.title || t.brief.split("\n")[0])) || s.name.replace(/^sub-[0-9a-f]+-(\d+-)?/, "");
 }
 
 function renderWorking() {
   const run = HOME.sessions.filter((s) => s.status === "running");
-  $("home-working").innerHTML = run.map((s) =>
+  homePaint("home-working", run.map((s) =>
     `<button class="work-row" onclick="${s.team ? "openTeam" : "selectWorkspace"}('${esc(s.workspace_id)}')"
        title="Open ${esc(wsLabel(s.workspace_id))}"><span class="dot"></span>
-       <span class="wr-txt"><b>${esc(s.name)}</b><span class="wr-ws">${esc(wsLabel(s.workspace_id))}</span></span>
+       <span class="wr-txt"><b>${esc(workName(s))}</b><span class="wr-ws">${esc(wsLabel(s.workspace_id))}</span></span>
        ${s.last_active ? `<span class="wr-age" title="Last active">${ago(s.last_active)}</span>` : ""}</button>`).join("")
-    || `<div class="side-empty">No agent is running.</div>`;
+    || `<div class="side-empty">No agent is running.</div>`);
   // shortcut: "hôm nay" theo đồng hồ trình duyệt, coi như cùng máy với server; khác múi giờ thì
   // verified/failed lệch — khi đó lấy mốc 'now' của /api/team.
   const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -2422,7 +2477,11 @@ async function agyLiveLoad(refresh) {
 }
 window.agyLiveLoad = agyLiveLoad;
 const MODEL_CUSTOM = { id: "__custom", name: "Custom…",
-  desc: "Type another model id / alias (claude: a full id like claude-opus-5, or opus[1m]; agy: 'agy:<slug>' from `agy models`)" };
+  desc: "Type the name of a model that is not listed here" };
+// The template's own description is written for the agent, not for the person choosing. A template the
+// user added shows its name only.
+const SP_PLAYBOOKS = { director: "The one you talk to. It splits the work, hands it to sub-agents and has it checked.",
+  agent: "Does one job itself and hands work to the other agents." };
 let SP_TEMPLATES = [];                          // cache /api/skills/templates
 let spSel = { group: "", ws: "", template: "", model: "" };  // lựa chọn hiện tại của form spawn
 let spTab = MODEL_TABS[0].engine;                 // tab engine đang mở ở picker Model
@@ -2436,8 +2495,8 @@ function slugRole(s) {
 function spRoleSlug() {
   const slug = slugRole($("sp-role").value);
   $("sp-role-hint").innerHTML = slug
-    ? `Session/skill: <code>${esc(slug)}</code> → <code>&lt;cwd&gt;/.claude/skills/${esc(slug)}/SKILL.md</code>`
-    : `Formatted like a folder name: lowercase, accents stripped, spaces become "-".`;
+    ? `Other agents will call it <b>${esc(slug)}</b>.`
+    : `Saved in lowercase, with "-" for spaces.`;
 }
 window.spRoleSlug = spRoleSlug;
 
@@ -2468,20 +2527,15 @@ function renderSpawnPickers() {
   $("sp-group-cards").innerHTML = GROUPS.map((g) => {
     const n = wsOfGroup(g.id).length;
     return pickCard("group", g.id,
-      `<b>${esc(g.name)}</b><div class="pd">${n} workspace${n === 1 ? "" : "s"}</div>`);
-  }).join("") || `<div class="hint">No groups yet — create one on Home.</div>`;
-  const wsItems = wsOfGroup(spSel.group).map((w) => ({
-    id: w.id, name: w.name || w.id,
-    note: w.id + (w.status !== "active" ? " · " + w.status : ""),
-  }));
-  wsBox.innerHTML = wsItems.map((w) =>
-    pickCard("ws", w.id, `<b>${esc(w.name)}</b><div class="pd">${esc(w.note)}</div>`)).join("")
-    || `<div class="hint">No workspaces in this group yet — add one on Home with
-        <b>New workspace</b>.</div>`;
+      `<b>${esc(g.name)}</b><div class="pd">${n ? `${n} workspace${n === 1 ? "" : "s"}` : "Empty"}</div>`);
+  }).join("");
+  wsBox.innerHTML = wsOfGroup(spSel.group).map((w) => pickCard("ws", w.id, `<b>${esc(w.name || w.id)}</b>`
+    + (w.status !== "active" ? `<div class="pd">${esc(w.status)}</div>` : ""))).join("")
+    || `<div><button type="button" class="secondary" onclick="spNewWorkspace()">${ic("plus", "sm")} New workspace</button></div>`;
   $("sp-template-cards").innerHTML = SP_TEMPLATES.length
     ? SP_TEMPLATES.map((t) => pickCard("template", t.name,
         `<b>${esc(t.name)}</b>${t.name === "director" ? `<span class="tag">suggested</span>` : ""}`
-        + `<div class="pd">${esc(t.description || "")}</div>`, t.description)).join("")
+        + (SP_PLAYBOOKS[t.name] ? `<div class="pd">${SP_PLAYBOOKS[t.name]}</div>` : ""))).join("")
     // Init prompt gõ tay đã bỏ → hết template là hết đường spawn. Nói thẳng thay vì để form câm.
     : `<div class="hint">No templates found in <code>templates/roles/</code> next to the program —
        add a <code>&lt;name&gt;/SKILL.md</code> folder there and reload this page.</div>`;
@@ -2493,8 +2547,7 @@ function renderSpawnPickers() {
     : AGY_LIVE.models ? ` · <a href="#" onclick="agyLiveLoad(true); return false" title="Ask agy again">from <code>agy models</code></a>`
     : ` · built-in list${AGY_LIVE.error ? ` (<span title="${esc(AGY_LIVE.error)}">could not read <code>agy models</code></span>)` : ""}`);
   $("sp-model-cards").innerHTML = tab.models.concat(MODEL_CUSTOM).map((m) => pickCard("model", m.id,
-    `<b>${esc(m.name)}</b>` +
-    (m.id && m.id !== "__custom" ? `<code>${esc(m.id)}</code>` : "") +
+    `<b>${esc(m.name.replace(" · alias", ""))}</b>` +
     `<div class="pd">${esc(m.desc)}</div>`)).join("");
   $("sp-model-custom").hidden = spSel.model !== "__custom";
   renderSpawnEffort();
@@ -2536,6 +2589,8 @@ function spPick(group, val) {
   // Đổi group: workspace đang chọn thường không nằm trong group mới → bỏ chọn, đừng để form gửi
   // một workspace không còn hiện trên màn hình.
   if (group === "group" && !wsOfGroup(val).some((w) => w.id === spSel.ws)) spSel.ws = "";
+  showMsg("sp-msg", "", true);
+  $("sp-git").hidden = true;
   spAutoCwd();
   renderSpawnPickers();
 }
@@ -2543,11 +2598,21 @@ function spPick(group, val) {
 // Ô Project folder tự điền thư mục của workspace đang chọn — trừ khi người dùng đã gõ tay.
 let spAutoDir = "";
 function spAutoCwd() {
-  const el = $("sp-cwd"), w = WORKSPACES.find((x) => x.id === spSel.ws);
+  const el = $("sp-cwd"), root = (WORKSPACES.find((x) => x.id === spSel.ws) || {}).root_dir || "";
+  // Donezo's own folder is named after the workspace id: say it in words, the server fills it in.
+  const own = lastDir(root).startsWith("ws_");
+  el.placeholder = own ? "the workspace's own folder (type a name to search for another)"
+    : "type a folder name to search, or /path/to/project";
   if (el.value.trim() && el.value !== spAutoDir) return;
-  el.value = spAutoDir = (w && w.root_dir) || "";
+  el.value = spAutoDir = own ? "" : root;
 }
 window.spPick = spPick;
+
+// An empty group would be a dead end here: make the workspace without leaving the dialog, then pick it.
+window.spNewWorkspace = async () => {
+  const w = await newWorkspace(spSel.group);
+  if (w) spPick("ws", w.id);
+};
 
 // Duyệt thư mục server-side (/api/fs) cho Working dir. Path đi qua data-attribute +
 // listener ủy quyền (không nhét vào inline onclick — path có thể chứa ký tự phá attr).
@@ -3007,7 +3072,6 @@ async function spawnAgent() {
   const missing = !spSel.ws ? "Pick a workspace"
     : !name ? "Role name is required"
     : !spSel.template ? "Pick a playbook template"
-    : !cwd ? "Working dir is required"
     : !model ? (spSel.model === "__custom" ? "Type a custom model id" : "Pick a model")
     : !effort ? "Pick a reasoning effort level" : "";
   if (!effort) $("sp-more").open = true;

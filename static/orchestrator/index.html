@@ -277,66 +277,77 @@
   .home-sum { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
   .home-sum .need { color: var(--amber-ink); font-weight: 600; }
   .home-head .primary { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; }
-  .home-cols { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
-  @media (max-width: 900px) { .home-cols { grid-template-columns: minmax(0, 1fr); } }
+  .home-cols { display: grid; gap: 28px 24px; grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-rows: auto 1fr; align-items: start; }
+  .home-cols[hidden] { display: none; }
+  .home-side { display: grid; gap: 14px; grid-column: 2; grid-row: 1 / span 2; }
+  @media (max-width: 900px) {
+    .home-cols { grid-template-columns: minmax(0, 1fr); }
+    .home-side { grid-area: auto; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; }
+  }
   .home-h { margin: 0 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
     text-transform: uppercase; color: var(--muted); }
-  .inbox { display: grid; gap: 8px; margin-bottom: 28px; }
-  .inbox-calm { padding: 18px; border: 1px solid var(--border); border-radius: var(--r-card);
-    background: var(--card); color: var(--muted); font-size: 13px; }
-  .inbox-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; min-width: 0;
+  .inbox { display: grid; gap: 8px; }
+  .inbox > button { justify-self: center; }
+  .inbox-item { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; min-width: 0;
     background: var(--card); border: 1px solid var(--border); border-left: 3px solid var(--amber);
     border-radius: var(--r-card); box-shadow: var(--sh-1); }
   .inbox-item.fail { border-left-color: var(--red); }
-  .inbox-item > .ic { flex: none; color: var(--amber-ink); }
+  .inbox-item > .ic { flex: none; margin-top: 2px; color: var(--amber-ink); }
   .inbox-item.fail > .ic { color: var(--red); }
+  .inbox-item > .st-acts { flex: none; margin: 0; }
+  .inbox-item .st-sec { margin-left: -7px; }
   .inbox-txt { flex: 1; min-width: 0; }
   .inbox-t { font-weight: 600; font-size: 13px; }
-  .inbox-d { display: flex; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--muted); }
-  .inbox-msg { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .inbox-m { flex: none; white-space: nowrap; }
-  .inbox-d b { color: var(--text); font-weight: 600; }
-  .inbox-acts { flex: none; display: flex; gap: 6px; }
-  .inbox-acts button { height: 30px; padding: 0 12px; font-size: 12px; }
-  .sec-head { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; }
+  .inbox-m { margin-left: 6px; font-weight: 400; font-size: 11.5px; color: var(--muted); }
+  .inbox-msg { font-size: 12.5px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .inbox-msg.cut { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .inbox-msg.swap { animation: insp-swap .14s ease-out; }
+  .inbox-msg b { color: var(--text); font-weight: 600; }
+  @media (max-width: 640px) { .inbox-item { flex-wrap: wrap; } .inbox-txt { flex-basis: 70%; } }
+  .sec-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
   .sec-head .home-h { margin: 0; }
-  .sec-head .crumb { padding: 4px 10px; font-size: 11.5px; }
   .grp-sec + .grp-sec { margin-top: 18px; }
-  .grp-h { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+  .grp-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .grp-h .grp-name { border: 0; background: transparent; padding: 2px 0; font-size: 13px; font-weight: 600;
-    color: var(--text); }
+    color: var(--text); min-width: 0; overflow-wrap: anywhere; text-align: left; }
   .grp-h .grp-name:hover { color: var(--accent); background: transparent; }
-  .grp-h .grp-n { color: var(--faint); font-size: 12px; margin-right: 4px; }
-  .grp-h .icon-btn { width: 24px; height: 24px; }
+  .grp-n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  /* Same size as the buttons on a Team card. */
+  #home-cols button.secondary { flex: none; font-size: 11.5px; padding: 4px 11px; }
   .ws-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
   .ws-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0;
     background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 14px;
     cursor: pointer; box-shadow: var(--sh-1); transition: border-color .12s, box-shadow .12s; }
   .ws-card:hover { border-color: var(--accent); box-shadow: var(--sh-2); }
   .ws-card.open { border-color: var(--accent); }
-  .ws-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-  .ws-top b { flex: 1; min-width: 0; font-size: 14px; font-weight: 620; overflow: hidden;
-    text-overflow: ellipsis; white-space: nowrap; }
-  .ws-st { flex: none; font-size: 11.5px; color: var(--muted); }
+  .ws-top { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+  .ws-top b { flex: 1; min-width: 0; font-size: 14px; font-weight: 620; line-height: 22px; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ws-sts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+  .ws-st { font-size: 11.5px; color: var(--muted); }
   .ws-st.run { color: var(--accent); font-weight: 600; }
   .ws-st.need { color: var(--amber-ink); font-weight: 600; }
-  .ws-card .ws-root { font-size: 11px; color: var(--muted); font-family: var(--mono);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-card .ws-root { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 22px; }
   .chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--gray-soft);
     color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip.run { background: var(--accent-soft); color: var(--accent); }
   .chip.need { background: var(--amber-soft); color: var(--amber-ink); }
-  .ws-acts { display: flex; align-items: center; gap: 4px; margin-top: 2px; }
-  .ws-acts .icon-btn { width: 24px; height: 24px; }
-  .ws-acts .ws-grp { margin-left: auto; min-width: 0; max-width: 60%; }
-  .ws-acts .ws-id { flex: 1; min-width: 0; font-size: 10.5px; color: var(--faint); font-family: var(--mono);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ws-new { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 110px;
-    border: 1px dashed var(--border-strong); border-radius: var(--r-card); background: transparent;
-    color: var(--muted); font-weight: 500; }
-  .ws-new:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-  .home-side { display: grid; gap: 14px; }
+  .more { position: relative; flex: none; }
+  .more > summary { list-style: none; cursor: pointer; width: 24px; height: 24px; border-radius: var(--r-ctl); }
+  .more > summary::-webkit-details-marker { display: none; }
+  .more > summary:focus-visible { outline: none; box-shadow: var(--ring); }
+  .more[open] > summary { background: var(--panel2); color: var(--text); }
+  .more-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 200px; display: grid; gap: 2px;
+    padding: 6px; background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--r-ctl);
+    box-shadow: var(--sh-2); cursor: default; animation: bd-fade .14s ease-out; }
+  .more:not([open]) > .more-pop { display: none; }
+  .more-pop button { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12.5px; text-align: left;
+    border-color: transparent; background: transparent; }
+  .more-pop button:not(.danger):hover { background: var(--panel2); }
+  .more-pop label { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12.5px; }
+  .more-pop select { flex: 1; min-width: 0; max-width: 160px; }
   .side-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card);
     padding: 14px; box-shadow: var(--sh-1); min-width: 0; }
   .side-card[hidden] { display: none; }
@@ -346,7 +357,8 @@
   .work-row .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
     animation: pulse 1.2s infinite; }
   .work-row .wr-txt { flex: 1; min-width: 0; }
-  .work-row b { display: block; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .work-row b { font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .work-row .wr-ws { display: block; font-size: 11.5px; color: var(--muted); }
   .work-row .wr-age { flex: none; font-size: 11px; color: var(--muted); font-family: var(--mono); }
   .side-empty { font-size: 12.5px; color: var(--muted); padding: 4px 0; }
@@ -379,6 +391,9 @@
   .na-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px;
     border-top: 1px solid var(--border); }
   .na-foot .hint { flex: 1 1 240px; margin: 0; }
+  /* New agent: the footer, with its messages, stays in view while the form scrolls. */
+  #na-modal .na-foot { position: sticky; bottom: -22px; margin: 16px -22px -22px; padding: 12px 22px; background: var(--card); }
+  #na-modal .na-foot > :is(.form-msg, .na-git) { flex: 1 0 100%; margin: 0; min-height: 0; }
   .na-git { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
   .na-git[hidden] { display: none; }
   .na-git .hint { flex: 1; margin: 0; }
@@ -845,8 +860,8 @@
   /* Chỉ card đổi cột được chụp (teamRender đặt view-transition-name), phần còn lại của trang đứng yên. */
   :root { view-transition-name: none; }
   @media (prefers-reduced-motion: reduce) {
-    :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal), :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal) *,
-    :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal) *::before, :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal) *::after {
+    :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal, #ws-list-view), :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal, #ws-list-view) *,
+    :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal, #ws-list-view) *::before, :is(#tab-team, #tab-agents, .drawer, #tab-board, #bd-modal, #ws-list-view) *::after {
       transition: none !important; animation: none !important; }
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   }
@@ -1366,6 +1381,7 @@
   <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M5 15c-1.5 1.5-2 6-2 6s4.5-.5 6-2a3 3 0 0 0-4-4z"/><path d="M9.5 13.5 7 11a12 12 0 0 1 10-8c2 0 4 .3 4 .3s.3 2 .3 4a12 12 0 0 1-8 10l-2.5-2.5z"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 7V4.8A.8.8 0 0 1 10.8 4h2.4a.8.8 0 0 1 .8.8V7M6.5 7l.9 12.2a.8.8 0 0 0 .8.8h7.6a.8.8 0 0 0 .8-.8L17.5 7"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10-10a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5 17.5 10.5"/></symbol>
   <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01"/></symbol>
@@ -1421,24 +1437,17 @@
         <button class="primary" onclick="newAgent()">
           <svg class="ic sm"><use href="#i-plus"/></svg> New agent</button>
       </div>
-      <div class="home-cols">
-        <div class="home-main">
+      <div id="home-empty" class="tb-empty team-empty" hidden>
+        <b>No agents yet</b>
+        <span>An agent works in a folder on this computer. Create one, then tell it what you need.</span>
+        <button class="primary" onclick="newAgent()">Create your first agent</button>
+      </div>
+      <!-- Thứ tự này là thứ tự trên màn hẹp; đủ rộng thì cột phải đứng cạnh cả hai phần. -->
+      <div id="home-cols" class="home-cols">
+        <section>
           <h2 class="home-h">Needs you</h2>
           <div id="inbox" class="inbox"></div>
-          <!-- Hai tầng: chưa chọn group thì mọi group (tiêu đề → card workspace), chọn rồi thì chỉ
-               group đó. Tiêu đề/nút/ô rỗng do renderHome() trong app.js điền. -->
-          <div class="sec-head">
-            <button id="grp-back" class="secondary crumb" onclick="openGroup('')" hidden
-              title="Back to every group">
-              <svg class="ic sm"><use href="#i-back"/></svg> Workspaces</button>
-            <h2 id="home-title" class="home-h">Workspaces</h2>
-            <div class="spacer"></div>
-            <button class="secondary" onclick="homeNew()">
-              <svg class="ic sm"><use href="#i-plus"/></svg> <span id="home-new-lbl">New group</span></button>
-          </div>
-          <div id="ws-grid" class="grp-list"></div>
-          <div id="ws-grid-empty" class="empty" hidden>No groups yet — create one to get started.</div>
-        </div>
+        </section>
         <aside class="home-side" aria-label="Working now">
           <section class="side-card">
             <h2 class="home-h">Working now</h2>
@@ -1449,6 +1458,7 @@
             <div id="home-today" class="today"></div>
           </section>
         </aside>
+        <section id="home-ws"></section>
       </div>
     </div>
   </section>
@@ -1879,12 +1889,12 @@
         <select id="sp-effort"></select>
       </details>
     </fieldset>
-    <div id="sp-msg" class="form-msg"></div>
-    <div id="sp-git" class="na-git" hidden>
-      <button type="button" id="sp-git-btn" class="secondary" onclick="spGitSetup()">Set up git here</button>
-      <span class="hint">Creates a local git repository in that folder and commits the files in it. Nothing is uploaded.</span>
-    </div>
     <div class="na-foot">
+      <div id="sp-msg" class="form-msg"></div>
+      <div id="sp-git" class="na-git" hidden>
+        <button type="button" id="sp-git-btn" class="secondary" onclick="spGitSetup()">Set up git here</button>
+        <span class="hint">Creates a local git repository in that folder and commits the files in it. Nothing is uploaded.</span>
+      </div>
       <span class="hint">On its first run the agent reads the project and fills in its own playbook.</span>
       <button type="button" class="secondary" onclick="newAgentClose()">Cancel</button>
       <button type="submit" id="sp-submit" class="primary">Create agent</button>
