@@ -226,7 +226,7 @@ if "class=\"sb-grp\" onclick=\"toggleGroupFold(" not in JS:
     gaps.add("the whole sidebar group heading must fold/unfold its workspaces")
 if "renderWorkspaceGrid" in JS:
     gaps.add("renderWorkspaceGrid is gone — a call left behind renders the old flat list")
-for fn in ("openGroup", "homeNew", "moveWsGroup"):
+for fn in ("openGroup", "newGroup", "newWorkspace", "moveWsGroup"):
     if f"window.{fn} = {fn}" not in JS:
         gaps.add(f"{fn} must be exported — it is only reachable from an inline handler")
 check("the Home screen keeps its group layer", gaps,
@@ -586,7 +586,7 @@ if ".team-board[hidden] { display: none; }" not in HTML or "Nothing here" in col
     gaps.add("an empty board must hide #bd-cols and show no Nothing here boxes")
 if '$("bd-head").hidden = !agents.length' not in js_fn("boardRender") or HTML.count('id="bd-empty"') != 1:
     gaps.add("a workspace without agents shows one empty state and no empty picker")
-if "slideMoved(" not in js_fn("boardRender") or "#tab-board, #bd-modal) *" not in HTML:
+if "slideMoved(" not in js_fn("boardRender") or "#tab-board, #bd-modal, #ws-list-view) *" not in HTML:
     gaps.add("a card slides to its new column, and all Board motion stops under prefers-reduced-motion")
 check("Board layout: Dropped rail, columns that scroll, one empty state", gaps, "bdCols, boardRender, .bd-rail, .bd-list")
 # Luật một-người-ghi ở SERVER (_WRITERS). Khoá cũ của trình duyệt đóng WS terminal giữa lượt người
@@ -1123,6 +1123,116 @@ if not re.search(r"\.side-collapsed \.ag-side :is\([^)]*\.win-comp", HTML):
     gaps.add("the collapsed rail hides the companion buttons")
 check("the window list keeps one line per agent, the editor as an icon", gaps,
       "companions are .win-comp buttons inside the agent's .win-item")
+
+# Home for people who do not code: run the real drawing functions on invented data and read what they show.
+def js_const(name):
+    m = re.search(r"\nconst " + name + r" = .*?;\n(?=[a-z/\n])", JS, re.S)
+    return m.group(0) if m else ""
+
+
+js = """const esc = (s) => String(s ?? ""), ic = (n) => `<i ${n}>`, badge = (t) => `<b>${t}</b>`, ago = () => "1m", els = {}, painted = {};
+const $ = (id) => els[id] ||= { innerHTML: "", hidden: false }, homePaint = (id, html) => { painted[id] = html; };
+const document = { addEventListener() {} }, OPEN = [], INBOX_OPEN = new Set(); let CURGROUP = "", GROUPS, WORKSPACES, HOME;
+const GREEN = { id: "grp_default", name: "Green" }, BLUE = { id: "g2", name: "Blue" };
+""" + "".join(js_const(n) for n in ("wsOfGroup", "groupGrid", "groupActs", "moreMenu", "runningIn", "lastDir", "wsFolders", "isToday", "rowTime",
+                                    "inboxTitle", "nameOf", "wsLabel", "waitingApproval", "needsYou")) \
+    + "".join(fn(n) for n in ("renderHome", "groupHtml", "wsCardHtml", "homeRows", "inboxRow", "workName", "renderWorking")) + """
+const renderInbox = () => {}, w = (o) => ({ id: "ws_1a2b", name: "shop", group_id: "grp_default", status: "active", sessions: 2, root_dir: "/home/robin/x/ws_1a2b", ...o });
+const s = (o) => ({ id: "s1", name: "writer", workspace_id: "ws_1a2b", status: "idle", cwd: "/home/robin/work/storefront", ...o });
+const sg = { id: 7, requires_approval: 1, status: "pending", from_session: "s2", to_session: "s1", workspace_id: "ws_1a2b", message: "word ".repeat(100), created_at: "2020-01-01" };
+HOME = { sessions: [], signals: [], subtasks: [], now: "2026-01-02" }; WORKSPACES = []; GROUPS = [GREEN];
+renderHome(); const fresh = [els["home-empty"].hidden, els["home-cols"].hidden];
+WORKSPACES = [w(), w({ id: "ws_3c", name: "spring", status: "suspended" })]; HOME.signals = [sg];
+HOME.sessions = [s(), s({ id: "s2", name: "boss", status: "running" }),
+  s({ id: "s3", name: "sub-1a2b3c4d-feature", team: true, status: "running" }), s({ id: "s4", name: "page", workspace_id: "ws_3c" })];
+HOME.subtasks = [{ id: "st_1", session_id: "s3", title: "Refund page", brief: "", status: "running", workspace_id: "ws_1a2b" }];
+renderHome(); renderWorking(); const one = painted["home-ws"], used = [els["home-empty"].hidden, els["home-cols"].hidden];
+GROUPS = [GREEN, BLUE]; renderHome();
+console.log(JSON.stringify({ fresh, used, one, two: painted["home-ws"], card: wsCardHtml(WORKSPACES[0]), off: wsCardHtml(WORKSPACES[1]),
+  row: inboxRow({ ws: "ws_1a2b", sg }), short: inboxRow({ ws: "ws_1a2b", sg: { ...sg, message: "Send it" } }), work: painted["home-working"] }));"""
+home = None
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20, env={**os.environ})
+    err = next((x for x in r.stderr.splitlines() if "Error" in x), "?")
+    home = json.loads(r.stdout) if not r.returncode else {}
+except FileNotFoundError:
+    pass   # no node: the structural checks below still run
+seen = lambda h: re.sub(r"<[^>]*>", "|", re.sub(r'<div class="more-pop">.*?</div></details>', "", h, flags=re.S))
+
+
+def check_home(name, rules, hint, extra=()):
+    """rules: (is it right, given the drawn screen; what is wrong when it is not)."""
+    bad = {why for good, why in extra if not good}
+    if home == {}:
+        bad.add("Home does not draw on sample data: " + err)
+    elif home:
+        bad |= {why for good, why in rules if not good(home)}
+    check(name, bad, hint)
+
+
+check_home("a workspace card shows a folder name, never an id or a path", [
+    (lambda o: "ws_" not in seen(o["card"]) and "/" not in seen(o["card"]), "the card face shows a ws_ id or a path"),
+    (lambda o: "storefront" in seen(o["card"]), "the card must name its project folder"),
+    (lambda o: "/home/robin/x/ws_1a2b" in o["card"] and 'title="/home/robin/work/storefront"' in o["card"], "the full paths belong in the tooltips")],
+    "wsCardHtml, wsFolders")
+check_home("a card's status agrees with its chips", [
+    (lambda o: "needs you" in seen(o["card"]) and "2 running" in seen(o["card"]), "a waiting message (of any day) and running agents must both show"),
+    (lambda o: "idle" not in seen(o["card"]), "a card with a waiting message must not read idle"),
+    (lambda o: "suspended" in seen(o["off"]) and "idle" not in seen(o["off"]), "a suspended workspace shows Suspended only")], "wsCardHtml")
+check_home("rename, delete and move wait behind one named More control", [
+    (lambda o: not re.search(r"Rename|Delete|Move to|trash|edit", seen(o["two"]) + re.sub(r'<div class="more-pop">.*?</div></details>', "", o["two"], flags=re.S)),
+     "an action sits on the face of a card or group row"),
+    (lambda o: all(x in o["two"] for x in ("renameWs(", "deleteWs(", "moveWsGroup(", "renameGroup(", "deleteGroup(")), "an action is missing from the menus"),
+    (lambda o: 'aria-label="More actions for shop"' in o["two"] and 'aria-label="More actions for Blue"' in o["two"], "each More control needs a name of its own")],
+    "moreMenu, groupActs", [(".more:not([open]) > .more-pop { display: none; }" in HTML, "the closed menu must be hidden")])
+check_home("New workspace is a small control on the group row, not a tile", [
+    (lambda o: "newWorkspace('g2')" in o["two"] and "newWorkspace('grp_default')" in o["two"], "each group row needs New workspace for its own group"),
+    (lambda o: "ws-new" not in o["two"], "the full-card tile is back")], "groupActs", [(".ws-new" not in HTML, "the tile's style is back")])
+check_home("with one group its name shows once", [
+    (lambda o: seen(o["one"]).count("Green") == 1 and "grp-h" not in o["one"], "the only group must be the section heading, with no row below"),
+    (lambda o: "grp-h" in o["two"] and "Blue" in seen(o["two"]), "two groups need a row each")], "renderHome")
+check_home("a message waiting for approval can be read in full on Home", [
+    (lambda o: ">Show all<" in o["row"] and o["row"].count("word ") >= 99, "a long message needs its whole text and a Show all button"),
+    (lambda o: "Show all" not in o["short"] and "inbox-msg cut" not in o["short"], "a short message is never cut"),
+    (lambda o: "/api/signals/7/approve" in o["row"] and 'class="primary"' in o["row"] and "/api/signals/7/deny" in o["row"], "Approve (primary) and Deny must stay")],
+    "inboxRow, inboxText")
+check_home("Working now names a sub-agent by its task", [
+    (lambda o: "Refund page" in seen(o["work"]) and "sub-" not in seen(o["work"]) and "boss" in seen(o["work"]), "show the task title, not sub-…")], "workName")
+check_home("a fresh install has one empty state with one action", [
+    (lambda o: o["fresh"] == [False, True], "nothing made yet: show #home-empty and hide the columns"),
+    (lambda o: o["used"] == [True, False], "with a workspace: show the columns and hide #home-empty")], "renderHome",
+    [(re.search(r'<div id="home-empty"[^>]*>(?:(?!</div>).)*<button class="primary" onclick="newAgent\(\)"', HTML, re.S), "the empty state needs its New agent button"),
+     ("No groups yet" not in HTML + JS, "the default group always exists: no 'No groups yet' text"),
+     (re.search(r'id="inbox".*id="home-working".*id="home-ws"', HTML, re.S), "on a narrow window Working now comes before the workspaces")])
+
+# The New agent dialog, drawn the same way.
+js = """const esc = (s) => String(s ?? ""), ic = () => "", els = {}, $ = (id) => els[id] ||= { innerHTML: "" }, AGY_LIVE = {}, CURGROUP = "";
+const GROUPS = [{ id: "g", name: "Work" }, { id: "g2", name: "Later" }], WORKSPACES = [{ id: "ws_1a2b", name: "shop", group_id: "g", status: "active" }];
+const renderSpawnEffort = () => {}; let spTab, SP_TEMPLATES = ["director", "agent"].map((name) => ({ name, description: "ACTIVATE on EVERY <ROLE_NAME>" }));
+let spSel = { group: "g", ws: "", template: "", model: "" };
+""" + "".join(js_const(n) for n in ("wsOfGroup", "MODEL_TABS", "MODEL_CUSTOM", "SP_PLAYBOOKS")) + fn("pickCard") + fn("renderSpawnPickers") + """
+const html = () => Object.values(els).map((e) => e.innerHTML).join("\\n"); renderSpawnPickers(); const a = html(); spTab = "agy"; renderSpawnPickers();
+const b = html(); spSel.group = "g2"; renderSpawnPickers(); console.log(JSON.stringify({ shown: a + b, empty: els["sp-ws-cards"].innerHTML }));"""
+gaps = set()
+try:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20, env={**os.environ})
+    if r.returncode:
+        gaps.add("the dialog's pickers do not draw on sample data: " + next((x for x in r.stderr.splitlines() if "Error" in x), "?"))
+    else:
+        out = json.loads(r.stdout)
+        text = re.sub(r"<[a-z/][^>]*>", "|", out["shown"])
+        gaps |= {f"the dialog shows {bad!r}" for bad in ("ws_", "claude-", "agy:", "ACTIVATE", "ROLE_NAME") if bad in text}
+        if "shop" not in text or "Opus" not in text or "director" not in text:
+            gaps.add("the workspace, model and playbook names must still show")
+        if "spNewWorkspace()" not in out["empty"]:
+            gaps.add("a group without a workspace needs a way to make one, or a first-time user is stuck")
+except FileNotFoundError:
+    pass   # no node: the structural checks still run
+if not re.search(r"#na-modal \.na-foot \{ position: sticky;", HTML):
+    gaps.add("the Create button must stay in view: a sticky footer")
+if 'startsWith("ws_")' not in fn("spAutoCwd"):
+    gaps.add("Project folder must not fill in a folder named after a workspace id")
+check("the New agent dialog shows names, not ids, and keeps Create in view", gaps, "renderSpawnPickers, .na-foot, spAutoCwd")
 
 if fails:
     print("\n" + "\n\n".join(fails))
