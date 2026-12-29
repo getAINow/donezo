@@ -34,9 +34,8 @@
   </nav>
   <div class="drawer-links">
     <a href="https://github.com/getAINow/donezo">GitHub</a>
-    <a href="https://github.com/getAINow/donezo/releases">Releases</a>
     <a href="https://github.com/getAINow/donezo/issues">Report a bug</a>
-    <a class="btn btn-primary btn-sm" href="https://github.com/getAINow/donezo/releases">Download</a>
+    <a class="btn btn-primary btn-sm" href="getting-started.html#install">Install</a>
   </div>
 </aside>
 <div class="page">
@@ -46,12 +45,11 @@
   <button class="search-btn js-only" type="button" aria-label="Search documentation"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg><span class="search-text">Search documentation…</span><span class="search-hint">Ctrl K</span></button>
   <div class="top-links">
     <a href="https://github.com/getAINow/donezo">GitHub</a>
-    <a href="https://github.com/getAINow/donezo/releases">Releases</a>
     <a href="https://github.com/getAINow/donezo/issues">Report a bug</a>
   </div>
   <span class="top-sep"></span>
   <button class="icon-btn theme-btn js-only" type="button" aria-label="Switch theme"><svg class="ic sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></svg><svg class="ic moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></button>
-  <a class="btn btn-primary btn-sm top-dl arrow" href="https://github.com/getAINow/donezo/releases">Download</a>
+  <a class="btn btn-primary btn-sm top-dl arrow" href="getting-started.html#install">Install</a>
 </header>
 <main id="main">
 <h1>Settings</h1>
@@ -98,8 +96,7 @@ deletes those for good, one at a time or with <span class="ui">Delete all</span>
 in the project folder, and what you typed in the CLI's own history stay.</p>
 
 <h2 id="env">The <code>.env</code> file</h2>
-<p>Put settings in a file named <code>.env</code> next to <code>session_orchestrator.py</code> (or next to
-<code>agent-orch.exe</code>), one <code>NAME=value</code> per line, then restart the server.</p>
+<p>Put settings in a file named <code>.env</code> next to <code>session_orchestrator.py</code>, one <code>NAME=value</code> per line, then restart the server.</p>
 <div class="table-wrap"><table>
   <thead><tr><th>Variable</th><th>Default</th><th>When to set it</th></tr></thead>
   <tbody>
@@ -150,12 +147,13 @@ is not used, because older versions break the bundled plugins. If the card says 
 <code>tmux -L orch-nvim ls</code>.</p>
 
 <h2 id="keep-running">Keep it running</h2>
-<p>This is optional. Replace the paths with where you unzipped or cloned it.</p>
+<p>This is optional. Replace the paths with where you cloned it.</p>
 <details>
   <summary>Windows: Task Scheduler</summary>
-  <pre><code>$exe = "$HOME\agent-orch-windows-x64\agent-orch.exe"
+  <pre><code>$dir = "$HOME\donezo"
 Register-ScheduledTask -TaskName "Donezo" `
-  -Action  (New-ScheduledTaskAction -Execute $exe -WorkingDirectory (Split-Path $exe)) `
+  -Action  (New-ScheduledTaskAction -Execute "$dir\.venv\Scripts\python.exe" `
+               -Argument "session_orchestrator.py serve" -WorkingDirectory $dir) `
   -Trigger (New-ScheduledTaskTrigger -AtLogOn) `
   -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable `
                -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1))</code></pre>
@@ -213,10 +211,8 @@ loginctl enable-linger "$USER"     # start at boot, not only when you log in</co
 </details>
 
 <h2 id="update">Updating</h2>
-<ul>
-  <li><strong>From source:</strong> run <code>git pull</code>, then <code>pip install -r requirements.txt</code>, then restart.</li>
-  <li><strong>Prebuilt:</strong> download the new zip and replace the folder, keeping your <code>.env</code>.</li>
-</ul>
+<p>In the <code>donezo</code> folder, with its virtual environment active, run <code>git pull</code>, then
+<code>pip install -r requirements.txt</code>, then restart the server.</p>
 <p>See what changed in the <a href="changelog.html">changelog</a>.</p>
 
 <h2 id="troubleshooting">Troubleshooting</h2>
@@ -224,7 +220,6 @@ loginctl enable-linger "$USER"     # start at boot, not only when you log in</co
   <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
   <tbody>
     <tr><td>The dashboard does not open, or the server says the port is in use</td><td>Set <code>ORCH_PORT</code> in <code>.env</code> and open that port instead.</td></tr>
-    <tr><td>Windows SmartScreen flags the download</td><td>The builds are not code-signed. Compare the hash with <code>SHA256SUMS.txt</code> from the release, then run <code>Unblock-File</code> on the zip.</td></tr>
     <tr><td>macOS: the install fails on a Python version</td><td>Use Homebrew's <code>python3.12</code>, as in <a href="getting-started.html#macos">the macOS steps</a>.</td></tr>
     <tr><td>An agent cannot find <code>send_signal</code> or <code>spawn_subagent</code></td><td>Press <span class="ui">Connect</span> next to <code>signal</code> in <a href="#connections">Connections</a>, then press reload on the card.</td></tr>
     <tr><td>A CLI is not found</td><td>Set <code>CLAUDE_BIN</code> or <code>ORCH_AGY_BIN</code> to its full path. Also check you are logged in to that CLI.</td></tr>
