@@ -620,10 +620,7 @@ def _drop_skill(cwd, name):
 
 def _bundled_playbook_dir():
     so = _so()
-    for base in (so._app_dir() / "templates" / "playbooks", so._bundle_dir() / "templates" / "playbooks"):
-        if base.is_dir():
-            return base
-    return so._bundle_dir() / "templates" / "playbooks"
+    return so._app_dir() / "templates" / "playbooks"
 
 
 def override_path(repo, name):

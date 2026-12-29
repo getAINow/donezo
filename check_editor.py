@@ -422,11 +422,9 @@ so.DB_DIR = REAL_DB_DIR
 # Dữ liệu người dùng đọc: asset phải khớp bảng băm đã xác nhận với release, và đóng gói phải kèm.
 case("every published platform has a pinned 64-hex digest",
      lambda: (len(_ASSETS) >= 5 and all(len(h) == 64 for _, h in _ASSETS.values()), str(_ASSETS)))
-case("the packaged binary carries editor/", lambda: (
-    '("editor", "editor")' in (HERE / "build.spec").read_text(encoding="utf-8"), "build.spec"))
 case("CI runs the live part on the Windows runner", lambda: (
-    'ORCH_CHECK_EDITOR_LIVE: "1"' in (HERE / ".github/workflows/build.yml").read_text(encoding="utf-8"),
-    "build.yml"))
+    'ORCH_CHECK_EDITOR_LIVE: "1"' in (HERE / ".github/workflows/checks.yml").read_text(encoding="utf-8"),
+    "checks.yml"))
 case("--dev is still accepted, because the live server starts with it", lambda: (
     subprocess.run([sys.executable, str(HERE / "session_orchestrator.py"), "--dev", "list-sessions"],
                    capture_output=True, timeout=60, cwd=tmp,

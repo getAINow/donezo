@@ -6,12 +6,10 @@ What can go wrong quietly, because nothing builds the site:
     /donezo/ project path on GitHub Pages;
   - a page whose copy of the nav misses a page, since each page repeats it by hand;
   - a dashboard label in the text that the dashboard no longer has;
-  - a setting in the text that the server no longer reads;
-  - a release shipped without its changelog entry (GITHUB_REF_NAME is the tag in CI).
+  - a setting in the text that the server no longer reads.
 
     python3 check_docs.py
 """
-import os
 import re
 import sys
 from html.parser import HTMLParser
@@ -152,9 +150,6 @@ def main():
         for url in re.findall(r"""url\(\s*["']?([^"')]+)""", css.read_text(encoding="utf-8")):
             check_url("style.css", url, pages)
 
-    tag = os.environ.get("GITHUB_REF_NAME", "")
-    if tag.startswith("v") and "changelog.html" in pages and tag not in pages["changelog.html"].sections:
-        fail("changelog.html", f'no <section id="{tag}"> for this release')
 
 
 main()

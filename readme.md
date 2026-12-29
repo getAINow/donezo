@@ -9,7 +9,7 @@ done until an independent verifier has seen it work.
 It drives the Claude Code and Antigravity (Gemini) CLIs you already have, so each provider keeps
 its own login and subscription.
 
-[Download](../../releases) · [Report a bug](../../issues/new) · [Documentation](https://getainow.github.io/donezo/)
+[Install](#2-install-donezo) · [Report a bug](../../issues/new) · [Documentation](https://getainow.github.io/donezo/)
 
 ![Agents tab: a director and its agents, one terminal, the signal map and what waits on you](documentation/images/agents.png)
 
@@ -85,18 +85,10 @@ At least one, installed and logged in:
 
 ### 2. Install Donezo
 
-**Windows (prebuilt).** Download `agent-orch-windows-x64.zip` from [Releases](../../releases).
-Unblock it *before* unzipping, or SmartScreen flags every file inside:
+Donezo runs from source, with Python 3.10 or newer.
 
-```powershell
-Unblock-File agent-orch-windows-x64.zip
-```
-
-Unzip it and run `agent-orch.exe` inside the folder. Keep the folder together. The console window
-that opens is the server: close it to stop.
-
-**Windows (from source).** PowerShell, with Python 3.12 (`winget install Python.Python.3.12`) and
-Git (`winget install Git.Git`):
+**Windows.** In PowerShell, install Python (`winget install Python.Python.3.12`) and Git
+(`winget install Git.Git`), then open a new PowerShell window so both are found:
 
 ```powershell
 git clone https://github.com/getAINow/donezo.git
@@ -106,6 +98,9 @@ py -3.12 -m venv .venv
 pip install -r requirements.txt
 python session_orchestrator.py serve
 ```
+
+If PowerShell refuses to run `Activate.ps1`, run `Set-ExecutionPolicy -Scope Process RemoteSigned`
+and try again. The window that runs the server must stay open: close it to stop.
 
 **macOS.** The `python3` built into macOS is 3.9, which is too old. Use Homebrew's:
 
@@ -146,7 +141,7 @@ agy mcp add signal http://127.0.0.1:8992/signal/mcp
 
 ### 4. Settings
 
-Put these in a `.env` file next to `session_orchestrator.py` (or next to `agent-orch.exe`):
+Put these in a `.env` file next to `session_orchestrator.py`:
 
 | Variable | Default | When to set it |
 |---|---|---|
@@ -163,15 +158,16 @@ Put these in a `.env` file next to `session_orchestrator.py` (or next to `agent-
 
 ### 5. Keep it running (optional)
 
-Run it as your own user, never root. Replace the paths with where you unzipped or cloned it.
+Run it as your own user, never root. Replace the paths with where you cloned it.
 
 <details>
 <summary>Windows — Task Scheduler</summary>
 
 ```powershell
-$exe = "$HOME\agent-orch-windows-x64\agent-orch.exe"
+$dir = "$HOME\donezo"
 Register-ScheduledTask -TaskName "Donezo" `
-  -Action  (New-ScheduledTaskAction -Execute $exe -WorkingDirectory (Split-Path $exe)) `
+  -Action  (New-ScheduledTaskAction -Execute "$dir\.venv\Scripts\python.exe" `
+               -Argument "session_orchestrator.py serve" -WorkingDirectory $dir) `
   -Trigger (New-ScheduledTaskTrigger -AtLogOn) `
   -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable `
                -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1))
@@ -242,8 +238,8 @@ Logs: `journalctl --user -u donezo -f`.
 
 ### Update
 
-From source: `git pull`, then `pip install -r requirements.txt`, then restart. Prebuilt: download
-the new zip and replace the folder, keeping your `.env`.
+In the `donezo` folder, with its virtual environment active: `git pull`, then
+`pip install -r requirements.txt`, then restart.
 
 ## Development
 

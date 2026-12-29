@@ -1,0 +1,47 @@
+name: checks
+
+# Donezo runs from source on every platform; this proves it still does.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # Fail EARLY: mcp 2.x dropped `mcp.server.fastmcp`, which every MCP server here imports.
+      - name: Verify dependencies are usable
+        run: python -c "from mcp.server.fastmcp import FastMCP; import uvicorn, starlette, httpx"
+
+      # Every check_*.py (plus the dashboard wiring check) is DISCOVERED by verify.py, not listed
+      # here. A hand-kept list let four checks pass locally and never run in CI.
+      - name: Check orchestrator invariants
+        # PYTHONUTF8=0 leaves Python on the Windows default of cp1252, so a file opened without
+        # encoding="utf-8" fails here instead of on a user's machine — the sources carry
+        # non-ASCII comments.
+        env:
+          PYTHONUTF8: "0"
+          # Downloads the pinned nvim and proves this platform's path, including the RPC tab switch.
+          ORCH_CHECK_EDITOR_LIVE: "1"
+        run: python verify.py
