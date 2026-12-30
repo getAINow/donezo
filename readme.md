@@ -259,6 +259,10 @@ loginctl enable-linger "$USER"     # start at boot, not only when you log in
 ```
 
 Logs: `journalctl --user -u donezo -f`.
+
+The service can start before your login shell's `PATH` is loaded. Donezo also looks for the CLIs in
+`~/.local/bin`, where their installers put them. If yours is somewhere else, set `CLAUDE_BIN` or
+`ORCH_AGY_BIN` to its full path in `.env`.
 </details>
 
 ### Update

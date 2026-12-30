@@ -1050,6 +1050,92 @@ async def main():
         case(4, f"{c}: writers never overlap ({len(writer_intervals(c))} writers)", not bad, bad)
 
 
+async def cli_not_on_path():
+    """22 · started before the login shell's PATH is loaded (systemd at boot), the server still finds a CLI in
+    ~/.local/bin; one that is nowhere is named in the terminal; an explicit path wins."""
+    import websockets
+    root = TMP / "bare"
+    fallback, override = root / ".local" / "bin" / "claude", root / "mine" / "claude"
+    for f in (fallback, override):
+        f.parent.mkdir(parents=True)
+        f.write_text(f"""#!{sys.executable}
+import json, sys, uuid
+if "-p" in sys.argv:
+    sys.stdin.read()
+    print(json.dumps({{"session_id": str(uuid.uuid4()), "result": sys.argv[0]}}))
+    sys.exit()
+print("UP", sys.argv[0], flush=True)
+for line in sys.stdin:
+    print("GOT", line.strip(), flush=True)
+""", encoding="utf-8")
+        f.chmod(0o755)
+    bare = os.environ["PATH"] if NT else "/usr/bin:/bin"
+    assert NT or not shutil.which("claude", path=bare), "a real claude is on the bare PATH"
+
+    async def one(label, extra, found):
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if k not in ENV}
+        env.update({"HOME": str(root), "USERPROFILE": str(root), "PATH": bare, "ORCH_PORT": str(port),
+                    "ORCH_HOST": "127.0.0.1", "ORCH_DB": label, "ORCH_WORKSPACES_ROOT": str(root / "ws"),
+                    "CLAUDE_CONFIG_DIR": str(root / "cfg"), "TMUX_TMPDIR": str(TMP / "tmux"),
+                    "ORCH_AGY_BIN": "agy-not-installed", **extra})
+        with (TMP / f"{label}.log").open("wb") as log:
+            srv = subprocess.Popen([sys.executable, str(CODE / "session_orchestrator.py"), "serve"],
+                                   cwd=str(CODE), env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=20) as c:
+                async def up():
+                    try:
+                        return (await c.get("/health")).status_code == 200
+                    except httpx.HTTPError:
+                        return False
+                for _ in range(80):
+                    if await up():
+                        break
+                    await asyncio.sleep(0.25)
+
+                async def shown(sid, want, cli=""):
+                    out = ""
+                    async with websockets.connect(
+                            f"ws://127.0.0.1:{port}/ws/terminal?session={sid}&cli={cli}") as ws:
+                        try:
+                            await ws.send(json.dumps({"t": "i", "d": "hello\r"}))
+                            while not all(w in out for w in want):
+                                m = await asyncio.wait_for(ws.recv(), 10)
+                                out += m if isinstance(m, str) else m.decode("utf-8", "replace")
+                            return True, out
+                        except (asyncio.TimeoutError, websockets.ConnectionClosed) as e:
+                            return False, (out, repr(e))
+
+                if found:
+                    clis = (await c.get("/api/mcp")).json()["clis"]
+                    case(22, f"{label}: Settings lists the CLI as installed", clis == ["claude"], clis)
+                    r = await c.post("/api/sessions/spawn", json={"name": label, "cwd": str(root)})
+                    case(22, f"{label}: a new agent starts with it", r.status_code == 200, r.text[:300])
+                    # The first word names the binary that really ran: the fallback, or the override.
+                    sid = r.json().get("id") or (await c.post("/api/sessions", json={
+                        "id": label, "name": label, "cwd": str(root)})).json().get("id", label)
+                    case(22, f"{label}: its terminal stays open, shows {found} and takes input",
+                         *await shown(sid, (f"UP {found}", "GOT hello")))
+                else:
+                    r = await c.post("/api/sessions", json={"id": label, "name": label, "cwd": str(root)})
+                    for cli, name, var in (("claude", "Claude Code", "CLAUDE_BIN"),
+                                           ("agy", "Antigravity CLI", "ORCH_AGY_BIN")):
+                        case(22, f"{label}: the {cli} terminal names the missing program and what to do",
+                             *await shown(label, (f"{cli}-not-installed", f"{name} was not found",
+                                                  "Install it", var), cli))
+        finally:
+            srv.kill()
+            srv.wait()
+
+    runs = [one("absent", {"CLAUDE_BIN": "claude-not-installed"}, None)]
+    if not NT:      # the fake CLI is a #! script
+        runs += [one("fallback", {}, fallback), one("override", {"CLAUDE_BIN": str(override)}, override)]
+    await asyncio.gather(*runs)
+
+
 def hooks_through_shells():
     """The hook command in Donezo's settings file, through each shell this OS has, is accepted."""
     try:
@@ -1087,6 +1173,7 @@ try:
     else:
         raise AssertionError("server never came up: " + SERVER_LOG.read_text(encoding="utf-8", errors="replace"))
     hooks_through_shells()
+    asyncio.run(cli_not_on_path())
     if NT:
         # The fake reads raw keys with tty.setraw; ConPTY turns input into console events instead.
         print("SKIP cases 1-8 on Windows: the fake CLI needs a POSIX raw tty "
