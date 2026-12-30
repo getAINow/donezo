@@ -101,6 +101,7 @@
   </ul>
   <h3>Fixed</h3>
   <ul>
+    <li>Terminals stayed empty after a reboot until Donezo was restarted: a server started at login, before your shell's PATH was set, could not find the agent CLI. Donezo now also looks in <code>~/.local/bin</code> (and the usual macOS and Windows folders), and a CLI that is really missing says so in the terminal.</li>
     <li>Desktop window (Linux): with an environment made from an Anaconda Python the window froze or crashed, because graphics could not start. The launcher now detects this and restarts itself with the system C++ library; if that is not possible it opens the dashboard in the browser and says why.</li>
     <li>A workspace, group or agent name containing an apostrophe broke Rename, Delete and other buttons, and a crafted name could run code in the dashboard. Names are no longer placed into button code.</li>
     <li>The Ctrl+K palette shows a sub-agent by its task title instead of its raw session name.</li>
