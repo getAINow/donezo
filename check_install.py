@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import traceback
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -97,9 +99,6 @@ class Case:
         return {**CLEAN, "HOME": str(self.home), "USERPROFILE": str(self.home),
                 "XDG_DATA_HOME": str(self.home / "share"), "XDG_CONFIG_HOME": str(self.home / "config"),
                 "APPDATA": str(self.home / "Roaming"), "LOCALAPPDATA": str(self.home / "Local"),
-                # In capitals, as os.environ has it on Windows: "ProgramFiles" would be a second variable
-                # there, Windows uses the first, and install.ps1 finds the real Git in it.
-                "PROGRAMFILES": str(self.root / "no programs"),
                 "TMPDIR": str(self.temp), "TEMP": str(self.temp), "TMP": str(self.temp),
                 "PATH": os.pathsep.join(map(str, self.path)), "DONEZO_REPO": str(self.source),
                 "DONEZO_DIR": str(self.dir), "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": WHEELS.as_uri(),
@@ -310,12 +309,26 @@ def sh_lint():
 
 # ── Windows ──────────────────────────────────────────────────────────────────
 
+RUNNING = threading.local()     # this thread's Windows case, for the report of its failure
+
+
 class PsCase(Case):
     def __init__(self, name, python=True, git=True):
         super().__init__(name)
         system = Path(os.environ["SystemRoot"], "System32")
         self.path = ([Path(PYTHON).parent] if python else []) + ([Path(shutil.which("git")).parent] if git else []) \
             + [system, system / "WindowsPowerShell" / "v1.0"]
+        self.said = ""
+        RUNNING.case = self
+
+    def env(self):
+        # Not ProgramFiles: Windows puts the real one back in every new process.
+        return {"DONEZO_PROGRAMFILES": str(self.root / "no programs"), **super().env()}
+
+    def where(self):
+        env = self.env()
+        return "\n".join(f"{k}={env.get(k)}" for k in
+                         ("PATH", "DONEZO_PROGRAMFILES", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "DONEZO_DIR"))
 
     def hides(self, *programs):
         """Fail here, with the reason, if PowerShell can still find what this case says is missing."""
@@ -325,11 +338,12 @@ class PsCase(Case):
                          for p in programs)
         # The folders install.ps1 looks in besides the PATH.
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                            f"$env:ProgramFiles; $env:LOCALAPPDATA; {look}"], capture_output=True, text=True,
+                            f"$env:DONEZO_PROGRAMFILES; $env:LOCALAPPDATA; {look}"], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=60, env=env, cwd=self.root,
                            stdin=subprocess.DEVNULL)
         want = [str(self.root / "no programs"), str(self.home / "Local")]
-        assert r.stdout.split("\n")[:-1] == want, f"{programs} not hidden, PATH {env['PATH']}:\n{r.stdout}{r.stderr}"
+        assert r.stdout.split("\n")[:-1] == want and not Path(want[0]).exists(), \
+            f"{programs} not hidden, expected {want} and no program, got:\n{r.stdout}{r.stderr}"
 
     def run(self, code=0, script=None):
         cmd = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
@@ -341,6 +355,7 @@ class PsCase(Case):
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240,
                            env={**self.env(), "CHECK_SCRIPT": str(self.root / "piped.txt")}, cwd=self.root,
                            stdin=subprocess.DEVNULL)
+        self.said = r.stdout + r.stderr
         return self.finish(r, code)
 
 
@@ -352,7 +367,8 @@ def ps_install_and_update():
     c.venv_is_real()
     command = (c.home / "Local" / "Microsoft" / "WindowsApps" / "donezo.cmd").read_text(encoding="utf-8")
     assert str(c.dir / VENV_PYTHON) in command and str(c.dir / "donezo_app.py") in command, command
-    assert (c.home / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Donezo.lnk").is_file()
+    link = c.home / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Donezo.lnk"
+    assert link.is_file(), f"no {link}"
     assert "Open it:" in said and "https://code.claude.com/docs" in said, said
     text = (HERE / "install.ps1").read_text(encoding="ascii")
     assert "still open" in c.run(script=text), "it closed the user's window"
@@ -360,19 +376,29 @@ def ps_install_and_update():
     return "fresh install, again through Invoke-Expression, then updates: own changes kept"
 
 
-def ps_refusals():
+def ps_other_folder():
     c = PsCase("other")
     c.dir.mkdir()
     (c.dir / "thesis.txt").write_text("precious")
-    assert "is not Donezo" in c.run(1) and os.listdir(c.dir) == ["thesis.txt"]
-    for python, has_git, hidden, words in (
-            (True, False, ["git"], "winget install Git.Git"),
-            (False, True, ["python", "python3", "py"], "winget install Python.Python.3.12")):
-        c = PsCase(f"missing-{hidden[0]}", python, has_git)
-        c.hides(*hidden)
-        said = c.run(1)
-        assert words in said and not c.dir.exists(), (hidden, said)
-    return "another folder is refused untouched; missing git or Python stops with the winget command"
+    said = c.run(1)
+    assert "is not Donezo" in said and os.listdir(c.dir) == ["thesis.txt"], f"folder: {os.listdir(c.dir)}"
+    return "another folder is refused untouched"
+
+
+def ps_missing(program, words, hidden, **has):
+    c = PsCase(f"missing-{program}", **has)
+    c.hides(*hidden)
+    said = c.run(1)
+    assert words in said and not c.dir.exists(), f"expected {words!r}, folder made: {c.dir.exists()}"
+    return f"missing {program} stops with the winget command"
+
+
+def ps_missing_git():
+    return ps_missing("git", "winget install Git.Git", ["git"], git=False)
+
+
+def ps_missing_python():
+    return ps_missing("python", "winget install Python.Python.3.12", ["python", "python3", "py"], python=False)
 
 
 def ps_conda():
@@ -386,13 +412,18 @@ def ps_conda():
     # may have both, is taken before the stand-in is even looked at.
     shutil.copy(base / "python.exe", fake / "python3.exe")
     (fake / "conda-meta").mkdir()
-    said = subprocess.run([str(fake / "python.exe"), "-E", "-c", IS_CONDA], capture_output=True, text=True).stdout
-    assert said.strip() == "True", "the stand-in does not look like conda"
+    r = subprocess.run([str(fake / "python.exe"), "-E", "-c", IS_CONDA], capture_output=True, text=True,
+                       errors="replace")
+    assert r.stdout.strip() == "True", \
+        f"the stand-in {fake} does not look like conda: exit {r.returncode}\n{r.stdout}{r.stderr}"
     c.path.insert(0, fake)
     c.extra = {"DONEZO_NO_DESKTOP": "1"}
+    c.hides("py")       # the launcher's list is tried before the PATH: the stand-in would not be reached
     c.run()
+    cfg = c.dir / ".venv" / "pyvenv.cfg"
+    made = cfg.read_text(encoding="utf-8") if cfg.exists() else "no pyvenv.cfg"
+    assert cfg.exists() and str(fake) not in made, f"stand-in {fake}\n{made}"
     c.venv_is_real()
-    assert str(fake) not in (c.dir / ".venv" / "pyvenv.cfg").read_text(encoding="utf-8")
     return "a conda Python first on PATH is skipped for a real one"
 
 
@@ -400,21 +431,55 @@ def ps_truncated():
     c = PsCase("cut")
     text = (HERE / "install.ps1").read_text(encoding="ascii")
     for part in (0.3, 0.6, 0.9):
-        assert "Looking" not in c.run(script=text[:int(len(text) * part)])
-    assert not c.dir.exists()
+        said = c.run(script=text[:int(len(text) * part)])
+        assert "Looking" not in said, f"cut at {part}"
+    assert not c.dir.exists(), f"made {c.dir}"
     return "cut off half way: nothing runs"
 
 
+def outcome(case):
+    """(True, what the case proved), or (False, a report of its failure)."""
+    RUNNING.case = None
+    try:
+        return True, case()
+    except (Exception, SystemExit) as e:    # every case is reported, not only the first to fail
+        at = " > ".join(str(f.lineno) for f in traceback.extract_tb(e.__traceback__)
+                        if f.filename == case.__code__.co_filename)
+        said = [f"FAIL {case.__name__} at check_install.py line {at}", f"{type(e).__name__}: {e}"]
+        for name in ("stdout", "stderr"):   # of a program that failed or ran out of time
+            out = getattr(e, name, None)
+            if out:
+                said.append(f"its {name}: {out.decode(errors='replace') if isinstance(out, bytes) else out}")
+        c = RUNNING.case
+        if c:
+            if c.said and c.said not in str(e):
+                said.append(f"last installer run:\n{c.said}")
+            said.append(c.where())
+        said = "\n".join(said).splitlines()
+        if len(said) > 45:      # six of these fit in the 300 lines verify.py prints
+            said[5:-39] = [f"... {len(said) - 44} lines left out ..."]
+        return False, "\n".join(said)
+
+
+# A folder taken straight from Windows would be one the check cannot empty.
+assert (HERE / "install.ps1").read_text(encoding="ascii").count("$env:ProgramFiles") == 1, \
+    "install.ps1: use $programs, which DONEZO_PROGRAMFILES can move, not $env:ProgramFiles"
 PYTHON = real_python()
 make_source()
 if WINDOWS:
     print("skip install.sh: not for Windows")
-    cases = [ps_install_and_update, ps_refusals, ps_conda, ps_truncated]
+    cases = [ps_install_and_update, ps_other_folder, ps_missing_git, ps_missing_python, ps_conda, ps_truncated]
 else:
     print("skip install.ps1: needs Windows")
     cases = [sh_lint, sh_install_and_update, sh_server_only, sh_other_folder, sh_conda, sh_missing, sh_root,
              sh_truncated]
 with ThreadPoolExecutor(4) as pool:     # they mostly wait for venv and pip
-    for result in [pool.submit(case) for case in cases]:
-        print("ok  ", result.result(), flush=True)
+    failed = []
+    for case, result in [(case, pool.submit(outcome, case)) for case in cases]:
+        ok, said = result.result()
+        print(f"ok   {said}" if ok else said, flush=True)
+        if not ok:
+            failed.append(case.__name__)
+if failed:
+    sys.exit(f"failed: {', '.join(failed)}")
 print("\nall checks passed")

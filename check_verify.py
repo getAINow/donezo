@@ -29,6 +29,8 @@ pids.append(int(subprocess.check_output([sys.executable, "-c", '''import subproc
 print(subprocess.Popen([sys.executable, "-c", {SLEEP!r}], start_new_session=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)'''])))
 open("pids", "w").write(" ".join(map(str, pids)))
+for i in range(270):        # as long as six failed cases of check_install.py: all of it is shown
+    print("report", i)
 print("last words")
 print("last complaint", file=sys.stderr)
 time.sleep(120)
@@ -49,7 +51,7 @@ try:
     said = (TMP / "out").read_text(encoding="utf-8")
     pids = [int(p) for p in (TMP / "pids").read_text().split()]
     assert code == 1, (code, said)
-    for words in ("FAIL  check_a_hangs.py", "timed out after 8 s", "last words", "[stderr] last complaint",
+    for words in ("FAIL  check_a_hangs.py", "timed out after 8 s", "report 0\n", "last words", "[stderr] last complaint",
                   "PASS  check_b_passes.py", "1/2 checks passed"):
         assert words in said, (words, said)
     for _ in range(50):     # a killed orphan stays listed until the system has collected it
