@@ -208,6 +208,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now donezo
 loginctl enable-linger "$USER"     # start at boot, not only when you log in</code></pre>
   <p>Logs: <code>journalctl --user -u donezo -f</code>.</p>
+  <p>The service can start before your login shell's <code>PATH</code> is loaded. Donezo also looks for the CLIs in
+  <code>~/.local/bin</code>, where their installers put them. If yours is somewhere else, set <code>CLAUDE_BIN</code> or
+  <code>ORCH_AGY_BIN</code> to its full path in <code>.env</code>.</p>
 </details>
 
 <h2 id="update">Updating</h2>

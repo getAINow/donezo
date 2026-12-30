@@ -1805,6 +1805,35 @@ def _mcp_remove_agy(name):
     return True
 
 
+def _complete_path():
+    """A server started by systemd, launchd or an app menu can run before the login shell's PATH is
+    imported, so a CLI that works in the user's terminal is not found. Add the folders the CLIs' own
+    installers use (Claude Code: code.claude.com/docs/en/troubleshoot-install, agy:
+    antigravity.google/docs/cli/troubleshooting) and Homebrew's, which launchd leaves out.
+    On this process's PATH, so detection, terminals, runs and what the CLIs start all agree; at the end,
+    so nothing already on PATH is shadowed. Existing or not: a CLI installed later is then found too.
+    Called from main(), not on import: donezo_app.py reads the real PATH."""
+    dirs = [Path.home() / ".local" / "bin"]
+    if sys.platform == "win32":
+        if os.environ.get("LOCALAPPDATA"):
+            dirs.append(Path(os.environ["LOCALAPPDATA"]) / "agy" / "bin")
+    elif sys.platform == "darwin":
+        dirs += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    path = os.environ.get("PATH") or os.defpath
+    have = path.split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join([path, *(str(d) for d in dirs if str(d) not in have)])
+
+
+def _cli_missing(binary):
+    """'' when this agent CLI can be started, else what to tell the user."""
+    if shutil.which(binary):
+        return ""
+    name, var, url = (("Antigravity CLI", "ORCH_AGY_BIN", "https://antigravity.google/docs/cli/reference")
+                      if binary == AGY_BIN else ("Claude Code", "CLAUDE_BIN", "https://code.claude.com/docs"))
+    return (f"{name} was not found. Install it and sign in ({url}). If it is already installed, set {var} "
+            "to its full path in .env and restart Donezo.")
+
+
 # cli → (binary để hỏi "đã cài chưa", đọc, ghi, gỡ)
 MCP_CLIS = {
     "claude": (CLAUDE_BIN, _mcp_read_claude, _mcp_write_claude, _mcp_remove_claude),
@@ -4357,6 +4386,8 @@ class _PosixPty:
                 pass
             try:
                 os.execvpe(argv[0], argv, env)
+            except OSError as e:   # the child's stderr is the terminal: say why instead of just closing
+                os.write(2, f"Could not start {argv[0]}: {e}\n".encode())
             finally:
                 os._exit(1)  # execvpe fail — không được rơi ngược vào event loop của cha
 
@@ -6530,6 +6561,8 @@ def build_app():
             argv = None
             try:
                 argv = argv_for(s)
+                if kind == "terminal" and (missing := _cli_missing(argv[0])):
+                    raise FileNotFoundError(missing)
                 if kind == "terminal" and (note := team.gone_note(s)):
                     await websocket.send_text(f"\x1b[33m{note}\x1b[0m\r\n")
                 term = Pty(argv, cwd, env)
@@ -7687,6 +7720,7 @@ def main():
     sub.add_parser("list-runs")
 
     args = p.parse_args()
+    _complete_path()
     cmd = args.cmd or "serve"
     if cmd == "init":
         init_db()
