@@ -17,6 +17,8 @@ jobs:
       matrix:
         os: [windows-2022, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
+    # Normal: 6 to 10 min. verify.py ends a hung check after 10 min; this leaves room for two of them.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 

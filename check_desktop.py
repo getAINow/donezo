@@ -592,7 +592,7 @@ raise SystemExit(a.main(show=show))
     assert parent.poll() is not None and not psutil.pid_exists(agent.pid), "the agent was left behind"
     print("ok   stopping the server also ends the agents under it")
 finally:
-    # Anything left alive would hold verify.py's pipe open and stall its report of the failure.
+    # Also after a failure, nothing may be left running.
     for p in (psutil.Process().children(recursive=True) + [psutil.Process(pid) for pid in servers()]
               + ([agent] if agent else [])):
         try:

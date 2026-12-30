@@ -97,7 +97,9 @@ class Case:
         return {**CLEAN, "HOME": str(self.home), "USERPROFILE": str(self.home),
                 "XDG_DATA_HOME": str(self.home / "share"), "XDG_CONFIG_HOME": str(self.home / "config"),
                 "APPDATA": str(self.home / "Roaming"), "LOCALAPPDATA": str(self.home / "Local"),
-                "ProgramFiles": str(self.root / "no programs"),
+                # In capitals, as os.environ has it on Windows: "ProgramFiles" would be a second variable
+                # there, Windows uses the first, and install.ps1 finds the real Git in it.
+                "PROGRAMFILES": str(self.root / "no programs"),
                 "TMPDIR": str(self.temp), "TEMP": str(self.temp), "TMP": str(self.temp),
                 "PATH": os.pathsep.join(map(str, self.path)), "DONEZO_REPO": str(self.source),
                 "DONEZO_DIR": str(self.dir), "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": WHEELS.as_uri(),
@@ -315,6 +317,20 @@ class PsCase(Case):
         self.path = ([Path(PYTHON).parent] if python else []) + ([Path(shutil.which("git")).parent] if git else []) \
             + [system, system / "WindowsPowerShell" / "v1.0"]
 
+    def hides(self, *programs):
+        """Fail here, with the reason, if PowerShell can still find what this case says is missing."""
+        env = self.env()
+        assert len({k.upper() for k in env}) == len(env), f"set twice, in other letters: {sorted(env)}"
+        look = "; ".join(f"Get-Command {p} -All -ErrorAction SilentlyContinue | ForEach-Object {{ $_.Path }}"
+                         for p in programs)
+        # The folders install.ps1 looks in besides the PATH.
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            f"$env:ProgramFiles; $env:LOCALAPPDATA; {look}"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=60, env=env, cwd=self.root,
+                           stdin=subprocess.DEVNULL)
+        want = [str(self.root / "no programs"), str(self.home / "Local")]
+        assert r.stdout.split("\n")[:-1] == want, f"{programs} not hidden, PATH {env['PATH']}:\n{r.stdout}{r.stderr}"
+
     def run(self, code=0, script=None):
         cmd = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
         if script is None:
@@ -349,10 +365,13 @@ def ps_refusals():
     c.dir.mkdir()
     (c.dir / "thesis.txt").write_text("precious")
     assert "is not Donezo" in c.run(1) and os.listdir(c.dir) == ["thesis.txt"]
-    for name, python, has_git, words in (("git", True, False, "winget install Git.Git"),
-                                         ("python", False, True, "winget install Python.Python.3.12")):
-        c = PsCase(f"missing-{name}", python, has_git)
-        assert words in c.run(1) and not c.dir.exists()
+    for python, has_git, hidden, words in (
+            (True, False, ["git"], "winget install Git.Git"),
+            (False, True, ["python", "python3", "py"], "winget install Python.Python.3.12")):
+        c = PsCase(f"missing-{hidden[0]}", python, has_git)
+        c.hides(*hidden)
+        said = c.run(1)
+        assert words in said and not c.dir.exists(), (hidden, said)
     return "another folder is refused untouched; missing git or Python stops with the winget command"
 
 
@@ -363,6 +382,9 @@ def ps_conda():
         "site-packages", "test", "tests", "idlelib", "tkinter", "ensurepip", "__pycache__"))
     for f in [*base.glob("*.dll"), base / "python.exe"]:
         shutil.copy(f, fake / f.name)
+    # install.ps1 tries every python3.exe before any python.exe: without this one the real Python, which
+    # may have both, is taken before the stand-in is even looked at.
+    shutil.copy(base / "python.exe", fake / "python3.exe")
     (fake / "conda-meta").mkdir()
     said = subprocess.run([str(fake / "python.exe"), "-E", "-c", IS_CONDA], capture_output=True, text=True).stdout
     assert said.strip() == "True", "the stand-in does not look like conda"
