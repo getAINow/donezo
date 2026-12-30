@@ -52,7 +52,7 @@ find_python() {
         # On a Mac /usr/bin/python3 is too old, or a stand-in that opens a dialog.
         case $system:$dir in Darwin:/usr/bin) continue ;; *:/*) ;; *) continue ;; esac
         for name in python3 python3.14 python3.13 python3.12 python3.11 python3.10 python; do
-            [ -f "$dir/$name" ] && [ -x "$dir/$name" ] || continue
+            if [ ! -f "$dir/$name" ] || [ ! -x "$dir/$name" ]; then continue; fi
             case $(kind_of "$dir/$name") in
                 conda) conda=1 ;;
                 old) old=1 ;;
@@ -127,7 +127,7 @@ find_tools() {
         git=
     fi
 
-    python= conda= old= no_venv=
+    python='' conda='' old='' no_venv=''
     if is_donezo && [ "$(kind_of "$DIR/.venv/bin/python")" = ok ] \
         && "$DIR/.venv/bin/python" -m pip --version >/dev/null 2>&1; then
         python=$DIR/.venv/bin/python
@@ -186,7 +186,7 @@ install_packages() {
 }
 
 main() {
-    told= tmp= keep_venv= step='checking this computer'
+    told='' tmp='' keep_venv='' step='checking this computer'
     trap finish EXIT
     trap 'exit 130' INT TERM HUP
     system=$(uname -s)
