@@ -102,6 +102,8 @@ curl -fsSL https://raw.githubusercontent.com/getAINow/donezo/master/install.sh |
 
 Then open **Donezo** from the Start menu, Spotlight or your app menu, or type `donezo`. Prefer to read it first?
 [install.sh](install.sh) and [install.ps1](install.ps1): download, read, then run the file.
+When you switch to another app or workspace, a small floating window keeps one agent's terminal on top. To turn it off, use
+**Floating window on/off** in the **Donezo** menu.
 On a server, end the line with `| DONEZO_NO_DESKTOP=1 sh` to leave out the window and the app menu entry.
 
 <details>
