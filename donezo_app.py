@@ -26,6 +26,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from concurrent.futures import Future
 from pathlib import Path
 
 import psutil
@@ -282,11 +283,176 @@ def identify():
     return app
 
 
+# ── Floating window: one agent's terminal, on screen while another app has the keyboard ───────────
+
+MINI_MENU = "Floating window on/off"
+MINI_SIZE = 520, 420
+MINI_DELAY = 0.25       # seconds; a shorter change of focus moves nothing
+
+
+def mini_on(home):
+    return not (home / "mini-off").exists()
+
+
+def mini_toggle(home):
+    off = home / "mini-off"
+    off.touch() if mini_on(home) else off.unlink()
+
+
+def mini_visible(active, held, shown):
+    """Whether the floating window belongs on screen. active, for `held` seconds now: "main", "other"
+    (another app or an empty workspace) or "own" (the floating window itself, a dialog of ours)."""
+    if held < MINI_DELAY or active == "own":
+        return shown
+    return active == "other"
+
+
+def _on_qt(window, fn):
+    """Run fn on Qt's thread, the only one that may touch its windows, and hand back what it returns."""
+    out = Future()
+
+    def run():
+        try:
+            out.set_result(fn())
+        except Exception as e:  # noqa: BLE001 — raised again below
+            out.set_exception(e)
+    window.native.create_window_trigger.emit(run)
+    return out.result(10)
+
+
+def _tick_menu(window, home):
+    """Qt only: pywebview's own menu entries cannot show whether they are on."""
+    for menu in window.native.menuBar().actions():
+        for entry in menu.menu().actions():
+            if entry.text() == MINI_MENU:
+                entry.setCheckable(True)
+                entry.setChecked(mini_on(home))
+
+
+def _active_window(webview, qt, window, asking):
+    """A function that says which window has the keyboard, in mini_visible's words."""
+    if not qt:
+        def active():
+            w = webview.active_window()     # None also for the question whether to close
+            return "main" if w is window else "own" if w or asking.locked() else "other"
+        return active
+    from qtpy.QtWidgets import QApplication
+    seen = []
+
+    def look(*_):
+        w = QApplication.activeWindow()     # None on another i3 workspace too: i3 moves the focus
+        seen[:] = ["other" if w is None else "main" if w is window.native else "own"]
+    _on_qt(window, lambda: (qt.focusWindowChanged.connect(look), look()))
+    return lambda: seen[0]
+
+
+def _make_mini(webview, qt, window, url, open_main, done):
+    if qt:
+        # A second profile on the same folder does not load, and would not see the main window's
+        # localStorage, which says which agent to follow.
+        sys.modules["webview.platforms.qt"].QWebEngineProfile = lambda *a: window.native.profile
+    screens, (w, h) = webview.screens, MINI_SIZE
+    at = next((s for s in screens if s.x <= window.x < s.x + s.width and s.y <= window.y < s.y + s.height),
+              screens[0])
+    mini = webview.create_window("Donezo mini", f"{url}/?mini=1", width=w, height=h, min_size=(380, 300),
+                                 screen=at, x=at.width - w - 40, y=at.height - h - 60,
+                                 hidden=True, on_top=True, text_select=True)
+
+    def closing():      # its own X puts it away until the main window was used again
+        if not done.is_set():
+            mini.hide()
+        return done.is_set()
+
+    mini.expose(open_main)
+    mini.events.closing += closing
+    mini.events.loaded += lambda: mini.run_js("window.openMain = () => pywebview.api.open_main()")
+    if not mini.events.shown.wait(10):
+        raise RuntimeError("it did not open")
+    if qt:
+        from qtpy.QtCore import Qt
+
+        def dress():
+            view = mini.native
+            view.setWindowFlags(view.windowFlags() | Qt.Tool)   # tiling window managers float this type
+            view.setAttribute(Qt.WA_ShowWithoutActivating)
+            view.setWindowRole("donezo-mini")
+            view.menuBar().hide()
+        _on_qt(window, dress)
+    return mini
+
+
+def _show_mini(qt, mini):
+    """Show it without taking the keyboard, which pywebview's own show() does on Windows and macOS."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.ShowWindow(mini.native.Handle.ToInt32(), 4)    # SW_SHOWNOACTIVATE
+    elif sys.platform == "darwin":
+        from PyObjCTools import AppHelper
+        AppHelper.callAfter(mini.native.orderFrontRegardless)
+    else:
+        if qt and qt.platformName() == "xcb":
+            def ready():
+                view, at = mini.native, mini.native.pos()
+                if view.windowHandle():
+                    # Shown before: i3 puts the frame where Qt says the contents were, so without this it
+                    # moves by its title bar each time.
+                    view.setGeometry(at.x(), at.y(), view.width(), view.height())
+                    view.windowHandle().setFramePosition(at)
+                return str(int(view.winId()))
+            xid = _on_qt(mini, ready)
+            if shutil.which("xprop"):
+                # "On every workspace". Qt cannot ask for it, and window managers forget it on every hide.
+                subprocess.run(["xprop", "-id", xid, "-f", "_NET_WM_DESKTOP", "32c",
+                                "-set", "_NET_WM_DESKTOP", "0xFFFFFFFF"], capture_output=True, timeout=5)
+        mini.show()
+
+
+def float_mini(webview, qt, window, url, home, show_main, asking, done):
+    """Runs beside the main window until that closes. The floating window is made when first needed (its
+    page opens the agent's CLI) and then only hidden and shown: closing it could end that CLI."""
+    mini, shown = None, False
+
+    def open_main():
+        show_main()
+        window.show()       # Windows and macOS: restore() alone does not bring it to the front
+        if qt and qt.platformName() == "xcb" and shutil.which("i3-msg"):
+            # i3 only marks a window on another workspace as urgent when an app asks. No i3: fails, no harm.
+            xid = _on_qt(window, lambda: int(window.native.winId()))
+            subprocess.run(["i3-msg", f"[id={xid}] focus"], capture_output=True, timeout=5)
+
+    try:
+        window.events.shown.wait()
+        if qt:
+            _on_qt(window, lambda: _tick_menu(window, home))
+        active_window = _active_window(webview, qt, window, asking)
+        while active_window() != "main":        # a start in the background is not "left the window"
+            if window.events.closed.wait(0.1):
+                return
+        active, since = "main", time.monotonic()
+        while not window.events.closed.wait(0.1):
+            now = active_window()
+            if now != active:
+                active, since = now, time.monotonic()
+            want = mini_on(home) and not done.is_set() and mini_visible(active, time.monotonic() - since, shown)
+            if want == shown:
+                continue
+            if want:
+                mini = mini or _make_mini(webview, qt, window, url, open_main, done)
+                _show_mini(qt, mini)
+            else:
+                mini.hide()
+            shown = want
+    except Exception as e:  # noqa: BLE001 — an extra: the main window goes on without it
+        say(home, f"No floating window: {type(e).__name__}: {e}")
+        if mini:
+            mini.hide()
+
+
 def show_window(url, home, on_close, on_quit):
     """Show the dashboard until on_close(ask) or on_quit(ask) returns True."""
     webview = load_webview()
     from webview.menu import Menu, MenuAction
-    qt = identify()     # noqa: F841 — must stay alive
+    qt = identify()     # must stay alive
     window = webview.create_window("Donezo", url, width=1300, height=850, text_select=True)
     done, asking = threading.Event(), threading.Lock()
 
@@ -310,24 +476,35 @@ def show_window(url, home, on_close, on_quit):
         if not done.is_set():
             settle_soon(on_close)
             return False
+        for w in list(webview.windows):     # the floating window goes too, or the app would not end
+            if w is not window and w.events.shown.is_set():
+                w.destroy()
+        if qt:
+            qt.exit()       # pywebview waits for every window, also one that failed half-made
         return True
 
     maximized = threading.Event()
+
+    def show_main():
+        again = maximized.is_set()      # restore() also un-maximizes
+        window.restore()
+        if again:
+            window.maximize()
 
     def answer_launches():
         window.events.shown.wait()
         while not window.events.closed.wait(0.3):
             if focus_wanted(home):
-                again = maximized.is_set()      # restore() also un-maximizes
-                window.restore()
-                if again:
-                    window.maximize()
+                show_main()
 
     window.events.closing += closing
     window.events.maximized += lambda: maximized.set()
     window.events.restored += lambda: maximized.clear()
     threading.Thread(target=answer_launches, daemon=True).start()
-    menu = [Menu("Donezo", [MenuAction("Quit and stop agents", lambda: settle_soon(on_quit))])]
+    threading.Thread(target=float_mini, args=(webview, qt, window, url, home, show_main, asking, done),
+                     daemon=True).start()
+    menu = [Menu("Donezo", [MenuAction(MINI_MENU, lambda: mini_toggle(home)),
+                            MenuAction("Quit and stop agents", lambda: settle_soon(on_quit))])]
     # private_mode off and a fixed folder: the dashboard keeps its settings in localStorage.
     webview.start(menu=menu, private_mode=False, storage_path=str(home / "webview"))
 

@@ -128,6 +128,7 @@ def quiet(*a):
 for name in ("readme.md", "documentation/getting-started.html"):
     text = (HERE / name).read_text(encoding="utf-8")
     assert "--install-shortcut" in text and "--remove-shortcut" in text, name
+    assert app.MINI_MENU in text, f"{name} does not say how to turn the floating window off"
 
 if os.name == "nt":
     print("skip Linux and macOS shortcuts: POSIX only")
@@ -238,6 +239,157 @@ for ours, ask, want in ((True, yes, "stop"), (True, no, "stay"), (False, yes, "l
     assert app.quit_action(ours, ask) == want, (ours, want)
 assert app.server_url("0.0.0.0", 1) == "http://127.0.0.1:1" and app.server_url("::1", 1) == "http://[::1]:1"
 print("ok   close and quit decisions")
+
+# ── Floating window ──
+for active, held, shown, want in (
+        ("main", 9, True, False), ("main", 9, False, False),
+        ("other", app.MINI_DELAY, False, True), ("other", 9, True, True),
+        ("own", 9, True, True), ("own", 9, False, False),       # typing in it; a question of the main window
+        ("other", app.MINI_DELAY / 2, False, False), ("main", app.MINI_DELAY / 2, True, True)):     # flicker
+    assert app.mini_visible(active, held, shown) == want, (active, held, shown)
+
+
+class Event(threading.Event):
+    """pywebview's: `+=` adds a handler. The test calls the handlers."""
+    def __init__(self):
+        super().__init__()
+        self.handlers = []
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+
+class Window:
+    x = y = 0
+
+    def __init__(self, title, url, **options):
+        if webview.broken and webview.windows:
+            raise RuntimeError("no second window here")
+        self.title, self.url, self.options = title, url, options
+        self.on_screen = not options.get("hidden")
+        self.events = types.SimpleNamespace(**{name: Event() for name in (
+            "shown", "loaded", "closing", "closed", "maximized", "restored")})
+        self.events.shown.set()
+        webview.windows.append(self)
+
+    def show(self):
+        self.on_screen = True
+
+    def hide(self):
+        self.on_screen = False
+
+    def expose(self, *functions):
+        self.api = {f.__name__: f for f in functions}
+
+    def restore(self):
+        webview.focus = self
+
+    def close(self):
+        if all(handler() is not False for handler in self.events.closing.handlers):
+            self.on_screen = False
+            webview.windows.remove(self)
+            self.events.closed.set()
+    destroy = close
+
+
+def soon(true, what):
+    for _ in range(100):
+        if true():
+            return
+        time.sleep(0.05)
+    raise AssertionError(what)
+
+
+def with_window(user, home, broken=False):
+    """The real show_window on a stand-in pywebview; user(main window, menu entries) acts, then closes it."""
+    def start(menu, **_):
+        user(webview.windows[0], {entry.title: entry.function for entry in menu[0].items})
+        main = webview.windows[0]
+        main.close()
+        soon(main.events.closed.is_set, "the main window did not close")
+        assert webview.windows == [], "a window was left open"
+    webview.__dict__.update(windows=[], focus=None, broken=broken, start=start, create_window=Window,
+                            screens=[types.SimpleNamespace(x=0, y=0, width=1920, height=1080)],
+                            active_window=lambda: webview.focus)
+    app.show_window(URL, home, lambda ask: True, never)
+
+
+webview = types.ModuleType("webview")
+menus = types.ModuleType("webview.menu")
+menus.Menu = lambda title, items: types.SimpleNamespace(title=title, items=items)
+menus.MenuAction = lambda title, function: types.SimpleNamespace(title=title, function=function)
+real_load, real_show, real_delay = app.load_webview, app._show_mini, app.MINI_DELAY
+app.load_webview = lambda: webview
+if not sys.platform.startswith("linux"):
+    app._show_mini = lambda qt, mini: mini.show()       # the real one needs the system's own window
+sys.modules.update({"webview": webview, "webview.menu": menus})
+mini_home, bad_home = Path(tmp, "mini"), Path(tmp, "mini-broken")
+mini_home.mkdir()
+bad_home.mkdir()
+
+
+def used(main, menu):
+    time.sleep(0.5)
+    assert webview.windows == [main], "a floating window before the main one was ever used"
+    webview.focus = main
+    time.sleep(0.5)
+    app.MINI_DELAY = 60
+    webview.focus = None
+    time.sleep(0.5)
+    assert webview.windows == [main], "a short change of focus brought it up"
+    app.MINI_DELAY = real_delay
+    soon(lambda: len(webview.windows) == 2 and webview.windows[1].on_screen, "it never appeared")
+    mini = webview.windows[1]
+    assert mini.url == URL + "/?mini=1" and mini.title != main.title, (mini.url, mini.title)
+    assert mini.options["hidden"] and mini.options["on_top"], mini.options
+    webview.focus = mini
+    time.sleep(0.5)
+    assert mini.on_screen, "it went away while in use"
+    mini.api["open_main"]()
+    assert webview.focus is main
+    soon(lambda: not mini.on_screen, "it stayed over the main window")
+    webview.focus = None
+    soon(lambda: mini.on_screen, "it did not come back")
+    mini.close()
+    assert not mini.on_screen and webview.windows == [main, mini], "its X must hide it, not end it"
+    webview.focus = main
+    time.sleep(0.5)
+    menu[app.MINI_MENU]()
+    assert not app.mini_on(mini_home)
+    webview.focus = None
+    time.sleep(0.6)
+    assert not mini.on_screen, "it appeared although it is off"
+
+
+def used_off(main, menu):
+    webview.focus = main
+    time.sleep(0.5)
+    webview.focus = None
+    time.sleep(0.6)
+    assert webview.windows == [main], "the next start forgot that it is off"
+    menu[app.MINI_MENU]()
+    soon(lambda: len(webview.windows) == 2 and webview.windows[1].on_screen, "turned on again, it never appeared")
+
+
+def used_broken(main, menu):
+    webview.focus = main
+    time.sleep(0.5)
+    webview.focus = None
+    soon((bad_home / "launcher.log").exists, "the failure is not in launcher.log")
+    soon(lambda: "no second window here" in (bad_home / "launcher.log").read_text(encoding="utf-8"), "no reason")
+    assert main.on_screen and webview.windows == [main]
+
+
+try:
+    with_window(used, mini_home)
+    with_window(used_off, mini_home)
+    with contextlib.redirect_stderr(io.StringIO()):
+        with_window(used_broken, bad_home, broken=True)
+finally:
+    app.load_webview, app._show_mini, app.MINI_DELAY = real_load, real_show, real_delay
+    del sys.modules["webview"], sys.modules["webview.menu"]
+print("ok   floating window: when it shows, off is remembered, a failure is logged and the main window works")
 
 agent = None
 try:
