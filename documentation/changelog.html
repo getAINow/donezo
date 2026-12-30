@@ -65,6 +65,7 @@
   <div class="release-body">
   <h3>New</h3>
   <ul>
+    <li>Floating window in the desktop app: when you switch away from Donezo, a small window stays on top with one agent's terminal and a status row (state, running sub-agents, what needs you), so you can keep talking to the agent. It hides when you return to Donezo. Turn it off under Donezo &gt; Floating window.</li>
     <li>One-line install: paste one command into a terminal (see Getting started) and Donezo is downloaded, set up and added to your app menu. Running it again updates Donezo. On Linux it avoids an Anaconda Python, and an app-menu start now finds agent CLIs that are only on your shell's PATH.</li>
     <li>Donezo in your app menu: <code>python donezo_app.py --install-shortcut</code> adds a Donezo entry with its icon to the application menu (Linux), Applications (macOS) or the Start Menu (Windows), and a <code>donezo</code> command. <code>--remove-shortcut</code> takes them away.</li>
     <li>Claude Opus 5.6 and Sonnet 5.6 replace Opus 5.5 and Sonnet 5.5. Sub-agents run Sonnet 5.6 (low and medium effort) or Opus 5.6 (high and xhigh), and verifiers run Opus 5.6. The model picker offers the 5.6 models in place of the 5.5 ones. An agent or task already set to a 5.5 model keeps running on it.</li>
