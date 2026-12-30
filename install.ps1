@@ -8,6 +8,7 @@
 #   $env:DONEZO_DIR = 'D:\donezo'     install there instead
 #   $env:DONEZO_NO_DESKTOP = '1'      server only: no app window, no Start menu entry
 #   $env:DONEZO_REPO = '...'          get the code from another git address or folder
+#   $env:DONEZO_PROGRAMFILES = '...'  look there, not in Program Files, for a git or Python not on the PATH
 #
 # Everything is in one function, called at the end, so half a download runs nothing. This file stays
 # plain ASCII: Windows PowerShell reads other characters wrongly.
@@ -20,6 +21,8 @@ function Install-Donezo {
     $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
     $venv = Join-Path $dir '.venv\Scripts\python.exe'
     $desktop = $env:DONEZO_NO_DESKTOP -ne '1'
+    # Windows sets ProgramFiles itself in every new process, so the check needs its own name to move it.
+    $programs = if ($env:DONEZO_PROGRAMFILES) { $env:DONEZO_PROGRAMFILES } else { $env:ProgramFiles }
     # Single quotes only: PowerShell 5.1 drops double quotes on the way to a program.
     $probe = 'import os, sys; b = getattr(sys, ''base_prefix'', sys.prefix); ' +
              'print(''conda'' if os.path.isdir(os.path.join(b, ''conda-meta'')) else ' +
@@ -44,7 +47,7 @@ function Install-Donezo {
                 if ($line -match '([A-Za-z]:\\.*\.exe)\s*$') { $Matches[1] }
             }
         }
-        foreach ($root in "$env:LOCALAPPDATA\Programs\Python", $env:ProgramFiles) {
+        foreach ($root in "$env:LOCALAPPDATA\Programs\Python", $programs) {
             if ($root) {
                 Get-ChildItem -Path (Join-Path $root 'Python3*\python.exe') -ErrorAction SilentlyContinue |
                     ForEach-Object { $_.FullName }
@@ -59,8 +62,8 @@ function Install-Donezo {
         Write-Host 'Looking for Python and git'
         $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue |
             Select-Object -First 1 | ForEach-Object { $_.Path }
-        if (-not $git -and $env:ProgramFiles) {
-            $installed = Join-Path $env:ProgramFiles 'Git\cmd\git.exe'
+        if (-not $git -and $programs) {
+            $installed = Join-Path $programs 'Git\cmd\git.exe'
             if (Test-Path -LiteralPath $installed) { $git = $installed }
         }
         $python = $null
