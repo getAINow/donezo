@@ -8,6 +8,7 @@ Checks are DISCOVERED (check_*.py at the root + static/orchestrator/check_ui.py)
 by hand. A hand-kept list in CI is how check_cli_sessions, check_groups, check_model_switch and
 check_skill_sync were written, passed locally, and never ran in CI. Exit code is non-zero if any
 check fails, and the tail of each failure is printed so the reason is visible without a rerun.
+The stdout tail is long: in CI it is all there is of several failed cases of one check.
 A check that runs longer than VERIFY_TIMEOUT seconds (default 600) is killed with everything it started,
 counts as failed, and the rest still runs.
 """
@@ -103,7 +104,7 @@ def main(argv):
         if not ok:
             failed.append(p)
             tail = ([f"timed out after {TIMEOUT:g} s and was killed; its output until then:"] if code is None else []) \
-                + out.strip().splitlines()[-40:] + [f"[stderr] {ln}" for ln in err.strip().splitlines()[-40:]]
+                + out.strip().splitlines()[-300:] + [f"[stderr] {ln}" for ln in err.strip().splitlines()[-40:]]
             print("      " + "\n      ".join(tail), flush=True)
     print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
     return 1 if failed else 0
