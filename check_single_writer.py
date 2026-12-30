@@ -14,6 +14,7 @@ is what the cases below judge. team.after_run is wrapped by the launcher to log 
 Throwaway HOME, DB, Claude config and a free port; never 8992, never a real claude.
 """
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -1101,7 +1102,9 @@ for line in sys.stdin:
                     async with websockets.connect(
                             f"ws://127.0.0.1:{port}/ws/terminal?session={sid}&cli={cli}") as ws:
                         try:
-                            await ws.send(json.dumps({"t": "i", "d": "hello\r"}))
+                            # The server may have said why and closed already: still read what it said.
+                            with contextlib.suppress(websockets.ConnectionClosed):
+                                await ws.send(json.dumps({"t": "i", "d": "hello\r"}))
                             while not all(w in out for w in want):
                                 m = await asyncio.wait_for(ws.recv(), 10)
                                 out += m if isinstance(m, str) else m.decode("utf-8", "replace")
